@@ -17,7 +17,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QToolTip, QWidget
 
-from .card import compute_card_layout, draw_bubble, draw_card
+from .card import compute_card_layout, draw_bubble, draw_card, smooth_ring_ratio, accept_context_target
 from .config import load_window_state, save_window_state
 from .particles import ParticleField
 
@@ -149,6 +149,15 @@ class PetWindow(QWidget):
         self._drag_moved = False
 
         self._ct_applied: bool | None = None
+        self._tip_zone: str | None = None
+        self._tip_since = 0.0
+        self._tip_visible = False
+        self._tip_text = ""
+        self._tip_last_pos = QPoint()
+        self._ring_ratio_smooth: float | None = None
+        self._ring_target: float | None = None
+        self._menu_open = False
+        self.setToolTip(" ")
         self._wts_hwnd = 0
         self._wake_refresh_scheduled = False
 
@@ -282,9 +291,14 @@ class PetWindow(QWidget):
         self.monitor.poll_once()
 
     def contextMenuEvent(self, event) -> None:
+        self._menu_open = True
+        self._hide_tip_now()
         menu = self._populate_menu(QMenu(self))
-        menu.exec(event.globalPos())
-        menu.deleteLater()
+        try:
+            menu.exec(event.globalPos())
+        finally:
+            self._menu_open = False
+            menu.deleteLater()
 
     def set_panel_visible(self, visible: bool) -> None:
         visible = bool(visible)
@@ -403,6 +417,9 @@ class PetWindow(QWidget):
 
     def on_status(self, data: dict) -> None:
         self._raw_status = dict(data)
+        if data.get("context_ratio") is not None and self._ring_ratio_smooth is None:
+            self._ring_ratio_smooth = data["context_ratio"]
+            self._ring_target = data["context_ratio"]
         if data.get("state") in ("running", "permission"):
             self.manual_rest = False
         self._apply_status_view()
@@ -482,6 +499,11 @@ class PetWindow(QWidget):
             self.bubble_error = True
             self.bubble_until = now + 1.0
         self._update_click_through()
+        self._update_hover_tip()
+        if self.status.get("context_ratio") is not None:
+            self._ring_target = accept_context_target(self._ring_target, self.status["context_ratio"])
+            self._ring_ratio_smooth = smooth_ring_ratio(self._ring_ratio_smooth, self._ring_target, dt)
+            self.status["context_ratio_display"] = self._ring_ratio_smooth
         self.update()
 
     def _point_hittable(self, global_pt: QPoint) -> bool:
@@ -653,28 +675,77 @@ class PetWindow(QWidget):
                 self.update()
         event.accept()
 
+    def _card_tip_text(self) -> str:
+        tip = self.status.get("tooltip") or self.status.get("main_text", "")
+        src = self.status.get("source_label")
+        if src:
+            tip += f"\n来源: {src}"
+        return tip
+
+    def _hover_target(self, global_pt: QPoint) -> tuple[str | None, str]:
+        lp = self.mapFromGlobal(global_pt)
+        if not self.rect().contains(lp):
+            return None, ""
+        lx = lp.x() / self.scale_factor
+        ly = lp.y() / self.scale_factor
+        if self.panel_visible and self._card_rect().contains(QPointF(lx, ly)):
+            pt = QPointF(lx, ly)
+            lay = compute_card_layout(self._card_rect(), self.status)
+            if lay["ring"] is not None and lay["ring"].contains(pt) and self.status.get("context_tooltip"):
+                return "ring", self.status["context_tooltip"]
+            if lay["model"] is not None and lay["model"].contains(pt) and self.status.get("model_tooltip"):
+                return "model", self.status["model_tooltip"]
+            return "card", self._card_tip_text()
+        if self.char_visible and self._point_on_sprite(global_pt):
+            return "sprite", "拖动移动 · 滚轮缩放(50%~200%)\n双击显示/隐藏人物 · 右键打开菜单"
+        return None, ""
+
+    def _hide_tip_now(self) -> None:
+        if self._tip_visible:
+            QToolTip.hideText()
+            self._tip_visible = False
+        self._tip_zone = None
+        self._tip_since = time.monotonic()
+
+    def _update_hover_tip(self) -> None:
+        if self._menu_open or self._press_global is not None or not self.isVisible():
+            self._hide_tip_now()
+            return
+        now = time.monotonic()
+        gp = QCursor.pos()
+        zone, text = self._hover_target(gp)
+        if zone is None:
+            self._hide_tip_now()
+            return
+        if zone != self._tip_zone:
+            self._tip_zone = zone
+            self._tip_since = now
+            if self._tip_visible:
+                QToolTip.showText(gp, text, self)
+                self._tip_text = text
+                self._tip_last_pos = gp
+            return
+        threshold = 0.22 if zone != "sprite" else 0.45
+        if not self._tip_visible and (now - self._tip_since) >= threshold:
+            QToolTip.showText(gp, text, self)
+            self._tip_visible = True
+            self._tip_text = text
+            self._tip_last_pos = gp
+        elif self._tip_visible and (text != self._tip_text or (gp - self._tip_last_pos).manhattanLength() > 24):
+            QToolTip.showText(gp, text, self)
+            self._tip_text = text
+            self._tip_last_pos = gp
+
+    def hideEvent(self, event) -> None:
+        self._hide_tip_now()
+        super().hideEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        if not self.rect().contains(self.mapFromGlobal(QCursor.pos())):
+            self._hide_tip_now()
+        super().leaveEvent(event)
+
     def event(self, ev) -> bool:
         if ev.type() == QEvent.Type.ToolTip:
-            pos = ev.pos()
-            s = self.scale_factor
-            lx, ly = pos.x() / s, pos.y() / s
-            if self.panel_visible and self._card_rect().contains(QPointF(lx, ly)):
-                pt = QPointF(lx, ly)
-                lay = compute_card_layout(self._card_rect(), self.status)
-                if lay["ring"] is not None and lay["ring"].contains(pt) and self.status.get("context_tooltip"):
-                    tip = self.status["context_tooltip"]
-                elif lay["model"] is not None and lay["model"].contains(pt) and self.status.get("model_tooltip"):
-                    tip = self.status["model_tooltip"]
-                else:
-                    tip = self.status.get("tooltip") or self.status.get("main_text", "")
-                stale_reason = self.status.get("stale_reason")
-                if self.status.get("is_stale") and stale_reason:
-                    tip += f"\n原因: {stale_reason}"
-                src = self.status.get("source_label")
-                if src:
-                    tip += f"\n来源: {src}"
-            else:
-                tip = "拖动移动 · 滚轮缩放(50%~200%)\n双击显示/隐藏人物 · 右键打开菜单"
-            QToolTip.showText(ev.globalPos(), tip, self)
             return True
         return super().event(ev)

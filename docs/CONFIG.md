@@ -48,6 +48,7 @@
     "path": "",
     "stale_timeout_seconds": 0,
     "runtime_info": true,
+    "ws_live": true,
     "detect_permission": true
   }
 }
@@ -58,10 +59,11 @@
   - `turn.prompt` / `step.begin` / `tool.call` → `running`（工作中）；
   - 工具调用动作：`Read`→正在读取、`Edit`→正在修改、`Write`→正在写入、`Bash`→`正在工作: <真实命令>`、`Grep`/`Glob`/`WebSearch`/`FetchURL` 等取真实参数；思考阶段尚无工具调用显示「正在工作（未提供具体步骤）」；
   - `turn.ended` 且 `reason == "completed"` → `success`（已完成）；`reason` 为取消类或 `turn.cancel` / `prompt.aborted` → `idle`（休息中）；`error`/`failed` → `error`（出错）。
+- `ws_live: true`（默认）：后台线程订阅本机 WebSocket 实时推送模型、思考强度与上下文 token（可设 `false` 关闭并仅走轮询）。上下文圆环采用**单一口径粘性缓存**（WebSocket 值在会话静止期间不做过期切换、HTTP 偶发失败沿用上次成功值，绝不与 wire `usage.record` 口径来回混用），叠加 0.15% 输入死区与平滑缓动，避免圆弧自己上下抖动；只有真实上下文增减（如压缩上下文）时才平滑变化。
 - `runtime_info: true`（默认）：从本机 Kimi Code 内置回环服务 `http://127.0.0.1:<port>` 读取：
   - `GET /api/v1/sessions/{sid}/context/summary` → `tokens.used` / `tokens.max`（与右侧上下文面板同源）、当前 `model`；
   - `GET /api/v1/models` → `display_name`（如 `K3.2 Flash`）、`max_context_size`；
-  - 思考强度实时读取增量事件 `config.update.thinkingEffort` 与 `profile.bind.thinkingEffort`（即左下角选择器的实时选择），回退 `config.toml` 的模型 `default_effort`。
+  - **思考强度与模型实时来源**：内置纯标准库后台线程 WebSocket 客户端（`pet/ws_client.py`，不增加第三方依赖）连接 `ws://127.0.0.1:<port>/api/v1/ws`，订阅当前会话后接收后端实时推送的 `agent` 帧（`thinking` 为后端 `getEffectiveThinkingLevel()` 实时生效值、`model` 为当前模型）与 `context` 帧（`context_tokens` / `max_context_tokens` 实时上下文占用），选择器切换后毫秒级收到推送、每 2 秒刷到卡片上；WebSocket 断开时自动重连并回退 `wire.jsonl` / `config.toml` 值，全程不在 UI 线程做网络读取。
   - 本地接口令牌 `server.token` 仅放在发往回环地址的 HTTP 请求头里，并严格校验目标主机为 `127.0.0.1`/`localhost`。
 - `detect_permission: true`（默认）：查询 `GET /api/v1/sessions/{sid}/interactions`，当 `items` 中有 `kind == "approval"` 项时进入 `permission`（需要授权）状态，显示真实 `request.action`、抱臂立绘与「我没权限」持续气泡，批准后自动恢复。
 

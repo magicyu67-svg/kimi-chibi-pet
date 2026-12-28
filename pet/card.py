@@ -25,6 +25,23 @@ STATUS_META = {
 }
 
 
+def accept_context_target(prev_target: float | None, raw_target: float | None, min_delta: float = 0.0015) -> float | None:
+    if raw_target is None:
+        return prev_target
+    if prev_target is None:
+        return raw_target
+    return raw_target if abs(raw_target - prev_target) >= min_delta else prev_target
+
+
+def smooth_ring_ratio(current: float | None, target: float | None, dt: float, speed: float = 12.0) -> float | None:
+    if target is None:
+        return current
+    if current is None:
+        return target
+    nxt = current + (target - current) * min(1.0, max(0.0, dt) * speed)
+    return target if abs(target - nxt) < 0.0001 else nxt
+
+
 def _baseline(mr: QRectF, fm: QFontMetricsF) -> float:
     return mr.center().y() + (fm.ascent() - fm.descent()) / 2.0
 
@@ -189,7 +206,10 @@ def draw_card(p: QPainter, rect: QRectF, data: dict, t: float) -> None:
 
     if layout["ring"] is not None:
         rr = layout["ring"]
-        ratio = max(0.0, min(1.0, float(data.get("context_ratio") or 0.0)))
+        ratio_val = data.get("context_ratio_display")
+        if ratio_val is None:
+            ratio_val = data.get("context_ratio") or 0.0
+        ratio = max(0.0, min(1.0, float(ratio_val)))
         from .runtime_info import context_level
         lv = context_level(ratio)
         arc_color = QColor("#5CD69B" if lv == "green" else ("#F0C85C" if lv == "yellow" else "#EC5A68"))

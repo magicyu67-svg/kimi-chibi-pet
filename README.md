@@ -164,7 +164,8 @@ python -m unittest discover -s tests -v
 │   ├── window.py            # 无边框透明置顶窗口、动画、穿透、锁屏恢复
 │   ├── card.py              # 状态卡片绘制（无进度条）
 │   ├── image_prep.py        # 离线抠图与多立绘准备
-│   ├── runtime_info.py      # 本地回环接口读取（仅 127.0.0.1）
+│   ├── runtime_info.py      # 本地回环 HTTP 接口读取（仅 127.0.0.1）
+│   ├── ws_client.py         # 纯标准库 WebSocket 实时模型/思考强度/上下文推送
 │   └── providers/           # StatusProvider 接口及四种数据源实现
 ├── tools/                   # 抠图脚本、本地 HTTP 桥接、宣传图生成脚本
 ├── tests/                   # 21 项单元测试

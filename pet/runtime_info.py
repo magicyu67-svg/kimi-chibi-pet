@@ -210,7 +210,17 @@ class KimiRuntimeInfoReader:
                 pass
         return self._toml_cache or {}
 
-    def fetch(self, session_id: str, fallback: dict | None = None) -> dict:
+    def display_name_for(self, model_id: str) -> str:
+        if not model_id:
+            return ""
+        m_cfg = (self._config_toml().get("models") or {}).get(model_id) or {}
+        mm = self._models_map().get(model_id) or {}
+        disp = str(mm.get("display_name") or m_cfg.get("display_name") or "").strip()
+        if disp:
+            return disp
+        return str(m_cfg.get("model") or model_id).split("/")[-1]
+
+    def fetch(self, session_id: str, fallback: dict | None = None, allow_input_fallback: bool = True) -> dict:
         fallback = fallback or {}
         model_id = fallback.get("model_id") or ""
         context_used = None
@@ -231,7 +241,7 @@ class KimiRuntimeInfoReader:
                 if context_used is not None:
                     source_notes.append("本地 context/summary")
 
-        if context_used is None and fallback.get("context_used") is not None:
+        if context_used is None and allow_input_fallback and fallback.get("context_used") is not None:
             context_used = int(fallback["context_used"])
             source_notes.append("wire usage 输入token")
 

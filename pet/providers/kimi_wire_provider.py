@@ -1,5 +1,6 @@
 import glob
 import json
+import logging
 import os
 from pathlib import Path
 import time
@@ -8,6 +9,9 @@ from .base import SourceUnavailableError, StatusProvider, make_status, to_epoch_
 from .tail_reader import IncrementalTail
 from ..text_clean import clean_whitespace
 from ..runtime_info import KimiRuntimeInfoReader
+from ..ws_client import KimiWsClient
+
+log = logging.getLogger(__name__)
 
 TOOL_VERBS = {
     "read": "正在读取",
@@ -89,8 +93,24 @@ class KimiWireProvider(StatusProvider):
         self.thinking_effort = ""
         self.fallback_model_id = ""
         self.last_usage_input: int | None = None
+        self._ws_ctx_value: tuple[int, int] | None = None
+        self._ws_ctx_last_seen: float = 0.0
+        self._http_ctx_value: tuple[int, int] | None = None
         self._runtime_reader = KimiRuntimeInfoReader(self.home_dir) if cfg.get("runtime_info", True) else None
         self.detect_permission = bool(cfg.get("detect_permission", True))
+        self._ws = None
+        if cfg.get("ws_live", True):
+            try:
+                self._ws = KimiWsClient(self.home_dir)
+                self._ws.start()
+            except Exception as e:
+                log.debug("启动 WebSocket 实时监听失败: %s", e)
+                self._ws = None
+
+    def close(self) -> None:
+        if self._ws is not None:
+            self._ws.close()
+            self._ws = None
 
     def _resolve_wire(self, force: bool = False) -> Path:
         now = time.monotonic()
@@ -137,6 +157,9 @@ class KimiWireProvider(StatusProvider):
             self.thinking_effort = ""
             self.fallback_model_id = ""
             self.last_usage_input = None
+            self._ws_ctx_value = None
+            self._http_ctx_value = None
+            self._ws_ctx_last_seen = 0.0
         return best
 
     @staticmethod
@@ -256,16 +279,20 @@ class KimiWireProvider(StatusProvider):
             "thinking_effort": self.thinking_effort,
             "context_used": self.last_usage_input,
         }
+        http_cu, http_cm = None, None
         if self._runtime_reader is not None:
             try:
-                out.update(self._runtime_reader.fetch(path.parents[2].name, fallback))
+                info = self._runtime_reader.fetch(path.parents[2].name, fallback, allow_input_fallback=False)
+                model_fields = {k: v for k, v in info.items() if k not in ("context_used", "context_max")}
+                out.update(model_fields)
+                if info.get("context_used") is not None and info.get("context_max"):
+                    http_cu, http_cm = int(info["context_used"]), int(info["context_max"])
+                    self._http_ctx_value = (http_cu, http_cm)
             except Exception:
                 out.update({
                     "model_id": fallback["model_id"],
                     "model_display": fallback["model_id"],
                     "thinking_effort": fallback["thinking_effort"],
-                    "context_used": self.last_usage_input,
-                    "context_max": None,
                 })
             if self.detect_permission:
                 perm = self._runtime_reader.fetch_pending_approval(path.parents[2].name)
@@ -278,5 +305,36 @@ class KimiWireProvider(StatusProvider):
         else:
             out["model_id"] = fallback["model_id"]
             out["thinking_effort"] = fallback["thinking_effort"]
-            out["context_used"] = fallback["context_used"]
+
+        if self._ws is not None:
+            sid = path.parents[2].name
+            self._ws.set_session(sid)
+            snap = self._ws.get_snapshot()
+            if snap.get("connected"):
+                age_a = snap.get("agent_age")
+                if age_a is not None and age_a < 180:
+                    wm, wt = snap.get("model"), snap.get("thinking")
+                    if wm:
+                        out["model_id"] = wm
+                        disp = self._runtime_reader.display_name_for(wm) if self._runtime_reader is not None else ""
+                        if disp:
+                            out["model_display"] = disp
+                    if wt:
+                        out["thinking_effort"] = wt
+            cu, cm = snap.get("context_tokens"), snap.get("max_context_tokens")
+            if cu is not None and cm:
+                # Keep last WS value sticky while session idle (context frames only arrive on change).
+                self._ws_ctx_value = (int(cu), int(cm))
+                self._ws_ctx_last_seen = time.monotonic()
+
+        ws_recent = (time.monotonic() - self._ws_ctx_last_seen) < 30.0
+        if self._ws_ctx_value is not None and ws_recent:
+            out["context_used"], out["context_max"] = self._ws_ctx_value
+            out["context_source"] = "Kimi 实时推送（WebSocket）"
+        elif self._http_ctx_value is not None:
+            out["context_used"], out["context_max"] = self._http_ctx_value
+            out["context_source"] = "本地 context/summary"
+        else:
+            out["context_used"] = self.last_usage_input
+            out["context_max"] = out.get("context_max") or fallback.get("context_max")
         return out

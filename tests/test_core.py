@@ -399,5 +399,141 @@ class PermissionTests(unittest.TestCase):
             self.assertIn("正在工作", r2["action"])
 
 
+
+
+class WsAndLiveTipTests(unittest.TestCase):
+    def test_ws_frame_codec_extended_and_partial(self):
+        from pet.ws_client import build_client_frame, parse_one_frame
+        for size in (10, 125, 126, 300, 70000):
+            payload = bytes((i % 251 for i in range(size)))
+            framed = build_client_frame(payload, mask_key=b"abcd")
+            parsed = parse_one_frame(framed)
+            self.assertIsNotNone(parsed)
+            fin, op, got, rest = parsed
+            self.assertEqual(fin, 1)
+            self.assertEqual(op, 1)
+            self.assertEqual(got, payload)
+            self.assertEqual(rest, b"")
+            # partial buffers should return None until complete
+            self.assertIsNone(parse_one_frame(framed[:len(framed)//2]))
+
+    def test_provider_prefers_live_ws_model_effort_context(self):
+        from pet.providers.kimi_wire_provider import KimiWireProvider
+        from pet.monitor import StatusEvaluator
+        with tempfile.TemporaryDirectory() as td:
+            wp = Path(td) / "sessions" / "wm1" / "sess_ws" / "agents" / "main" / "wire.jsonl"
+            wp.parent.mkdir(parents=True)
+            lines = [
+                {"type": "profile.bind", "modelAlias": "kimi-code/k3.2-flash", "thinkingEffort": "low", "time": 1000},
+                {"type": "turn.prompt", "time": 1001},
+            ]
+            wp.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+            prov = KimiWireProvider({"path": str(wp), "runtime_info": False}, Path(td))
+            prov.close()  # stop real ws started in __init__
+            prov._runtime_reader = None
+
+            class FakeWs:
+                def __init__(self):
+                    self.thinking = "max"
+                    self.model = "kimi-code/k3.1-pro"
+                def set_session(self, sid):
+                    pass
+                def get_snapshot(self):
+                    return {"connected": True, "model": self.model, "thinking": self.thinking,
+                            "agent_age": 0.2, "context_tokens": 891289, "max_context_tokens": 1048576, "ctx_age": 0.3}
+
+            fw = FakeWs()
+            prov._ws = fw
+            r1 = prov.poll()
+            self.assertEqual(r1["thinking_effort"], "max")
+            self.assertEqual(r1["model_id"], "kimi-code/k3.1-pro")
+            self.assertEqual(r1["context_used"], 891289)
+
+            ev = StatusEvaluator(0)
+            o1 = ev.evaluate(r1)
+            self.assertEqual(o1["context_pct"], 84)
+            # context above 80% -> red level
+            from pet.runtime_info import context_level
+            self.assertEqual(context_level(o1["context_ratio"]), "red")
+
+            # selector changes to high -> next poll picks it up immediately
+            fw.thinking = "high"
+            fw.model = "kimi-code/k3.2-flash"
+            o2 = ev.evaluate(prov.poll())
+            self.assertIsNotNone(o2)
+            self.assertIn("High", o2["model_label"])
+            self.assertNotEqual(o1["model_label"], o2["model_label"])
+
+
+
+
+class ContextStabilityTests(unittest.TestCase):
+    def test_smooth_ring_ratio_deadband_and_converge(self):
+        from pet.card import smooth_ring_ratio, accept_context_target
+        accepted = accept_context_target(0.5, 0.5010)
+        self.assertEqual(accepted, 0.5)  # tiny noise <0.15% rejected on input side
+        accepted = accept_context_target(accepted, 0.504)
+        self.assertEqual(accepted, 0.504)  # real change >=0.15% accepted
+        mid = smooth_ring_ratio(0.5, accepted, 0.025)
+        self.assertTrue(0.5 < mid < 0.504)
+        cur = 0.5
+        for _ in range(80):
+            cur = smooth_ring_ratio(cur, 0.8, 0.025)
+        self.assertAlmostEqual(cur, 0.8, places=3)
+        self.assertEqual(smooth_ring_ratio(None, 0.6, 0.025), 0.6)
+        self.assertIsNone(smooth_ring_ratio(None, None, 0.025))
+
+    def test_context_source_sticky_no_10s_switch_and_http_failure(self):
+        from pet.providers.kimi_wire_provider import KimiWireProvider
+        with tempfile.TemporaryDirectory() as td:
+            wp = Path(td) / "sessions" / "wm1" / "sess_ctx" / "agents" / "main" / "wire.jsonl"
+            wp.parent.mkdir(parents=True)
+            wp.write_text(json.dumps({"type": "turn.prompt", "time": 1000}) + chr(10), encoding="utf-8")
+            prov = KimiWireProvider({"path": str(wp), "runtime_info": False}, Path(td))
+            prov.close()
+            prov.last_usage_input = 650000  # different metric from wire
+
+            class FakeHttpReader:
+                def __init__(self):
+                    self.http_ok = True
+                def fetch(self, sid, fb, allow_input_fallback=True):
+                    if self.http_ok:
+                        return {"model_display": "K3.2 Flash", "model_id": "m", "thinking_effort": "high",
+                                "context_used": 698000, "context_max": 1048576, "context_source": "http"}
+                    return {"model_display": "K3.2 Flash", "model_id": "m", "thinking_effort": "high",
+                            "context_used": None, "context_max": None, "context_source": ""}
+                def display_name_for(self, m):
+                    return "K3.2 Flash"
+
+            class FakeWs:
+                def set_session(self, sid):
+                    pass
+                def get_snapshot(self):
+                    return {"connected": True, "model": "m", "thinking": "high", "agent_age": 0.1,
+                            "context_tokens": 702000, "max_context_tokens": 1048576, "ctx_age": 45.0}
+
+            hr = FakeHttpReader()
+            prov._runtime_reader = hr
+            prov.detect_permission = False
+            prov._ws = FakeWs()
+
+            # Even with ctx_age=45s (idle > 10s), must stick to WS context and not flip to HTTP/wire
+            for _ in range(3):
+                r = prov.poll()
+                self.assertEqual(r["context_used"], 702000)
+            # Simulate WS going quiet >30s while HTTP fails: still hold last HTTP value (not wire last_usage_input)
+            import pet.providers.kimi_wire_provider as kwp
+            orig_time = kwp.time.monotonic
+            try:
+                base_t = orig_time()
+                kwp.time.monotonic = lambda: base_t + 40.0
+                hr.http_ok = False
+                prov._ws = None
+                r2 = prov.poll()
+                self.assertEqual(r2["context_used"], 698000)
+            finally:
+                kwp.time.monotonic = orig_time
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
