@@ -1,0 +1,14 @@
+.venv/
+.build-venv/
+build/
+dist/
+__pycache__/
+*.pyc
+*.pyo
+*.log
+window_state.json
+status.json
+status.json.tmp
+.pytest_cache/
+.idea/
+.vscode/

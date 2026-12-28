@@ -1,0 +1,403 @@
+import json
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from pet.monitor import StatusEvaluator
+from pet.providers.base import SourceUnavailableError, to_epoch_seconds
+from pet.providers.json_provider import JsonFileProvider
+from pet.providers.kimi_wire_provider import KimiWireProvider
+from pet.providers.log_provider import LogProvider
+from pet.text_clean import clean_whitespace, main_display_text, shorten_paths, strip_ansi, wrap_elide_lines
+
+
+class TextCleanTests(unittest.TestCase):
+    def test_ansi_and_whitespace(self):
+        self.assertEqual(strip_ansi("\x1b[31mhello\x1b[0m"), "hello")
+        self.assertEqual(clean_whitespace("  a\n\t b  \x1b[32mc\x1b[0m "), "a b c")
+
+    def test_path_shorten_and_full_tooltip(self):
+        s = r"正在修改 D:\proj\src\main.py 和 /home/u/app/service.py"
+        short, paths = shorten_paths(s)
+        self.assertIn("main.py", short)
+        self.assertNotIn("D:\\proj\\src", short)
+        self.assertIn("D:\\proj\\src\\main.py", paths)
+        self.assertIn("/home/u/app/service.py", paths)
+        main, tip = main_display_text("running", s, "")
+        self.assertIn("main.py", main)
+        self.assertIn("D:\\proj\\src\\main.py", tip)
+
+    def test_generic_running_honest_fallback(self):
+        for a in ("", "running", "正在运行", "正在工作", " 进行中 "):
+            main, _ = main_display_text("running", a, "")
+            self.assertEqual(main, "正在工作（未提供具体步骤）")
+
+    def test_state_main_text_rules(self):
+        self.assertEqual(main_display_text("idle", "custom", "")[0], "休息中")
+        self.assertEqual(main_display_text("stale", "doing something", "")[0], "休息中")
+        self.assertEqual(main_display_text("success", "已完成全部修改", "")[0], "已完成全部修改")
+        self.assertEqual(main_display_text("success", "正在修改 main.py", "")[0], "已完成修改 main.py")
+        self.assertEqual(main_display_text("error", "测试未通过", "assert 1 == 2")[0], "assert 1 == 2")
+
+    def test_wrap_elide_two_lines(self):
+        text = "这是一个非常非常长的动作描述，用来验证卡片内最多两行显示超出部分使用省略号" * 4
+        lines = wrap_elide_lines(text, lambda s: len(s), max_width=30, max_lines=2)
+        self.assertLessEqual(len(lines), 2)
+        self.assertTrue(lines[-1].endswith("…"))
+
+    def test_to_epoch_seconds(self):
+        self.assertAlmostEqual(to_epoch_seconds(1798298266958), 1798298266.958, places=2)
+        self.assertAlmostEqual(to_epoch_seconds("2026-12-26T15:17:48Z") % 86400, 15 * 3600 + 17 * 60 + 48, delta=1)
+
+
+class JsonProviderTests(unittest.TestCase):
+    def test_fields_and_state_map(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "st.json"
+            p.write_text(json.dumps({
+                "st": "执行中", "step": "正在修改 src/a.py", "err": "", "ts": 1700000000
+            }), encoding="utf-8")
+            prov = JsonFileProvider({
+                "path": str(p), "state_field": "st", "action_field": "step",
+                "detail_field": "err", "updated_at_field": "ts",
+                "state_map": {"执行中": "running"},
+            }, td)
+            r = prov.poll()
+            self.assertEqual(r["state"], "running")
+            self.assertEqual(r["action"], "正在修改 src/a.py")
+            self.assertEqual(r["updated_at"], 1700000000.0)
+
+            p.write_text('{"st": "执行中", "step": "hal', encoding="utf-8")
+            r2 = prov.poll()
+            self.assertEqual(r2["action"], "正在修改 src/a.py")
+            self.assertEqual(r2["updated_at"], 1700000000.0)
+
+            p.unlink()
+            with self.assertRaises(SourceUnavailableError):
+                prov.poll()
+
+
+class LogProviderTests(unittest.TestCase):
+    def test_incremental_partial_truncate_rotate(self):
+        with tempfile.TemporaryDirectory() as td:
+            lp = Path(td) / "run.log"
+            lp.write_text("Reading first.txt\nboot line\n", encoding="utf-8")
+            cfg = {
+                "path": str(lp),
+                "rules": [
+                    {"pattern": r"Reading (.+)", "state": "running", "action_template": r"正在读取 \1"},
+                    {"pattern": r"Editing (.+)", "state": "running", "action_template": r"正在修改 \1"},
+                    {"pattern": r"DONE", "state": "success", "action_template": "已完成"},
+                    {"pattern": r"ERROR: (.+)", "state": "error"},
+                ],
+            }
+            prov = LogProvider(cfg, td)
+            r0 = prov.poll()
+            self.assertEqual(r0["action"], "正在读取 first.txt")
+            with open(lp, "a", encoding="utf-8") as f:
+                f.write("\x1b[36mReading src/app.py\x1b[0m\n")
+            r = prov.poll()
+            self.assertEqual(r["action"], "正在读取 src/app.py")
+            self.assertEqual(r["state"], "running")
+
+            off_before = prov.tail.offset
+            with open(lp, "a", encoding="utf-8") as f:
+                f.write("Editing src/part")
+            r_part = prov.poll()
+            self.assertEqual(r_part["action"], "正在读取 src/app.py")
+            with open(lp, "a", encoding="utf-8") as f:
+                f.write("ial.py\n")
+            r_done = prov.poll()
+            self.assertEqual(r_done["action"], "正在修改 src/partial.py")
+            self.assertGreaterEqual(off_before, 0)
+
+            lp.write_text("Editing fresh.py\nDONE\n", encoding="utf-8")
+            r_trunc = prov.poll()
+            self.assertEqual(r_trunc["state"], "success")
+            self.assertEqual(r_trunc["action"], "已完成")
+
+            new_lp = Path(td) / "rotated.log"
+            new_lp.write_text("ERROR: boom failed\n", encoding="utf-8")
+            import os
+            os.replace(new_lp, lp)
+            r_rot = prov.poll()
+            self.assertEqual(r_rot["state"], "error")
+            self.assertIn("boom failed", r_rot["action"])
+
+    def test_no_new_data_keeps_previous_action(self):
+        with tempfile.TemporaryDirectory() as td:
+            lp = Path(td) / "run.log"
+            lp.write_text("Reading a.txt\n", encoding="utf-8")
+            prov = LogProvider({"path": str(lp), "rules": [{"pattern": "Reading (.+)", "state": "running", "action_template": "正在读取 \\1"}]}, td)
+            r1 = prov.poll()
+            r2 = prov.poll()
+            self.assertEqual(r1["action"], r2["action"])
+
+
+class KimiWireTests(unittest.TestCase):
+    def test_wire_flow_and_autodiscover(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td) / ".kimi-code"
+            wdir = home / "sessions" / "wm_test" / "session_abc" / "agents" / "main"
+            wdir.mkdir(parents=True)
+            wp = wdir / "wire.jsonl"
+            lines = [
+                {"type": "turn.prompt", "time": 1000},
+                {"type": "context.append_loop_event", "event": {"type": "step.begin"}, "time": 1001},
+                {"type": "context.append_loop_event", "event": {"type": "tool.call", "name": "Edit", "args": {"path": "D:/proj/main.py"}, "display": {"kind": "file_io", "operation": "edit", "path": "D:/proj/main.py"}}, "time": 1002},
+            ]
+            wp.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+            prov = KimiWireProvider({"path": ""}, Path(td))
+            prov.home_dir = home
+            r = prov.poll()
+            self.assertEqual(r["state"], "running")
+            self.assertIn("正在修改 main.py", r["action"])
+            self.assertEqual(r["detail"], "D:/proj/main.py")
+            self.assertEqual(r["updated_at"], 1002.0)
+
+            with open(wp, "a", encoding="utf-8") as f:
+                f.write('{"type": "turn.ended", "re')
+            r2 = prov.poll()
+            self.assertEqual(r2["state"], "running")
+
+            with open(wp, "a", encoding="utf-8") as f:
+                f.write('ason": "completed", "time": 1005}\n')
+            r3 = prov.poll()
+            self.assertEqual(r3["state"], "success")
+            self.assertEqual(r3["updated_at"], 1005.0)
+
+            with open(wp, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"type": "turn.cancel", "time": 1010}) + "\n")
+            r4 = prov.poll()
+            self.assertEqual(r4["state"], "idle")
+            self.assertEqual(r4["action"], "休息中")
+
+
+class EvaluatorTests(unittest.TestCase):
+    def test_stale_timeout_recovery_and_dedup(self):
+        clock = [1000.0]
+        ev = StatusEvaluator(timeout_seconds=15, timeout_states=["running"], now_func=lambda: clock[0])
+        raw = {"state": "running", "action": "正在读取 main.py", "detail": "", "updated_at": 1000.0}
+        r1 = ev.evaluate(raw)
+        self.assertFalse(r1["is_stale"])
+        self.assertFalse(r1["action_changed"])
+
+        r_dup = ev.evaluate(raw)
+        self.assertIsNone(r_dup)
+
+        clock[0] = 1016.0
+        r2 = ev.evaluate(raw)
+        self.assertIsNotNone(r2)
+        self.assertFalse(r2["is_stale"])
+        self.assertEqual(r2["state"], "idle")
+        self.assertEqual(r2["main_text"], "休息中")
+        self.assertNotIn("已断开", r2["main_text"])
+        self.assertIn("正在读取 main.py", r2["tooltip"])
+        self.assertIn("已回到休息状态", r2["tooltip"])
+
+        raw_new = {"state": "running", "action": "正在修改 b.py", "detail": "", "updated_at": 1017.0}
+        clock[0] = 1017.5
+        r3 = ev.evaluate(raw_new)
+        self.assertFalse(r3["is_stale"])
+        self.assertTrue(r3["action_changed"])
+        self.assertEqual(r3["main_text"], "正在修改 b.py")
+
+    def test_terminal_state_timeout_configurable(self):
+        clock = [2000.0]
+        ev = StatusEvaluator(timeout_seconds=15, timeout_states=["running"], now_func=lambda: clock[0])
+        raw = {"state": "success", "action": "已完成全部修改", "updated_at": 1000.0}
+        r = ev.evaluate(raw)
+        self.assertFalse(r["is_stale"])
+        self.assertEqual(r["main_text"], "已完成全部修改")
+
+        ev_all = StatusEvaluator(timeout_seconds=15, timeout_states=["idle", "running", "success", "error"], now_func=lambda: clock[0])
+        r2 = ev_all.evaluate(raw)
+        self.assertEqual(r2["state"], "idle")
+        self.assertEqual(r2["main_text"], "休息中")
+        self.assertFalse(r2["is_stale"])
+
+    def test_running_never_disconnected_when_timeout_disabled(self):
+        clock = [1000.0]
+        ev = StatusEvaluator(timeout_seconds=0, timeout_states=["running"], now_func=lambda: clock[0])
+        raw = {"state": "running", "action": "正在工作: pyinstaller", "updated_at": 1000.0}
+        r1 = ev.evaluate(raw)
+        self.assertEqual(r1["state"], "running")
+        clock[0] = 5000.0
+        self.assertIsNone(ev.evaluate(raw))
+        clock[0] = 6000.0
+        r2 = ev.evaluate({**raw, "state": "success", "action": "已完成本轮任务", "updated_at": 5999.0})
+        self.assertEqual(r2["state"], "success")
+        self.assertEqual(r2["main_text"], "已完成本轮任务")
+        r3 = ev.evaluate({"state": "idle", "action": "空闲中", "updated_at": 6001.0})
+        self.assertEqual(r3["main_text"], "休息中")
+
+    def test_no_disconnected_label_in_card(self):
+        from pet.card import STATUS_META
+        labels = {m["label"] for m in STATUS_META.values()}
+        self.assertEqual(labels, {"休息中", "工作中", "已完成", "出错", "需要授权"})
+
+
+
+
+class RuntimeInfoTests(unittest.TestCase):
+    def test_helpers_and_thresholds(self):
+        from pet.runtime_info import context_level, format_context_line, format_effort, model_tag_text
+        self.assertEqual(context_level(0.49), "green")
+        self.assertEqual(context_level(0.5), "yellow")
+        self.assertEqual(context_level(0.8), "yellow")
+        self.assertEqual(context_level(0.81), "red")
+        self.assertEqual(format_effort("high"), "High")
+        self.assertEqual(model_tag_text("K3.2 Flash", "high"), "K3.2 Flash · High")
+        line = format_context_line(597000, 1048576)
+        self.assertIn("/ 1M（", line)
+        self.assertTrue(line.startswith("~597k"))
+        self.assertIn("%）", line)
+
+    def test_fetch_real_structure_and_no_fake_fallback(self):
+        from pet.runtime_info import KimiRuntimeInfoReader
+        class FakeReader(KimiRuntimeInfoReader):
+            def _get_json(self, path):
+                if path.endswith("/context/summary"):
+                    return {"model": "kimi-code/k3.2-flash", "tokens": {"used": 597000, "max": 1048576}}
+                if path == "/api/v1/models":
+                    return {"items": [{"model": "kimi-code/k3.2-flash", "display_name": "K3.2 Flash"}]}
+                return None
+            def _config_toml(self):
+                return {}
+
+        r = FakeReader(Path("nonexistent")).fetch("session_test", {"thinking_effort": "high"})
+        self.assertEqual(r["context_used"], 597000)
+        self.assertEqual(r["context_max"], 1048576)
+        self.assertEqual(r["model_display"], "K3.2 Flash")
+        self.assertEqual(r["thinking_effort"], "high")
+
+        class DownReader(FakeReader):
+            def _get_json(self, path):
+                return None
+            def _config_toml(self):
+                return {"models": {"kimi-code/k3-256k": {"max_context_size": 262144, "default_effort": "high", "model": "k3-256k"}}}
+
+        r2 = DownReader(Path("nonexistent")).fetch("s1", {"model_id": "kimi-code/k3-256k", "context_used": None, "thinking_effort": ""})
+        self.assertIsNone(r2["context_used"])
+        self.assertEqual(r2["context_max"], 262144)
+        self.assertEqual(r2["thinking_effort"], "high")
+
+    def test_evaluator_passes_model_and_context(self):
+        from pet.monitor import StatusEvaluator
+        ev = StatusEvaluator(0)
+        out = ev.evaluate({
+            "state": "running", "action": "正在修改 a.py", "updated_at": 1000,
+            "model_id": "kimi-code/k3.2-flash", "model_display": "K3.2 Flash",
+            "thinking_effort": "high", "context_used": 524288, "context_max": 1048576,
+        })
+        self.assertEqual(out["model_label"], "K3.2 Flash · High")
+        self.assertEqual(out["context_pct"], 50)
+        self.assertAlmostEqual(out["context_ratio"], 0.5)
+        self.assertIn("High", out["model_tooltip"])
+        self.assertIn("token", out["context_tooltip"])
+
+
+
+
+class DesktopDataTests(unittest.TestCase):
+    def test_runtime_dir_and_desktop_migration(self):
+        from pet.config import runtime_data_dir, migrate_desktop_runtime_files
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            desk = root / "Desktop"
+            ad = root / "AppData"
+            (desk / "assets").mkdir(parents=True)
+            (desk / "config.json").write_text('{"poll_interval_ms": 2500}', encoding="utf-8")
+            (desk / "window_state.json").write_text('{"scale": 1.2}', encoding="utf-8")
+            (desk / "desktop_pet.log").write_text("old", encoding="utf-8")
+            (desk / "assets" / "pet.png").write_bytes(b"x")
+            (desk / "assets" / "user_note.txt").write_text("keep me", encoding="utf-8")
+
+            rdir = runtime_data_dir(exe_dir=desk, appdata=ad, desktop_dir=desk)
+            self.assertEqual(rdir, ad / "DesktopPet")
+            portable = runtime_data_dir(exe_dir=root / "dist", appdata=ad, desktop_dir=desk)
+            self.assertEqual(portable, (root / "dist").resolve())
+
+            migrate_desktop_runtime_files(desk, rdir, desktop_dir=desk)
+            self.assertFalse((desk / "config.json").exists())
+            self.assertFalse((desk / "window_state.json").exists())
+            self.assertFalse((desk / "desktop_pet.log").exists())
+            self.assertFalse((desk / "assets" / "pet.png").exists())
+            self.assertTrue((desk / "assets" / "user_note.txt").exists())
+            self.assertEqual(json.loads((rdir / "config.json").read_text(encoding="utf-8"))["poll_interval_ms"], 2500)
+            self.assertEqual(json.loads((rdir / "window_state.json").read_text(encoding="utf-8"))["scale"], 1.2)
+
+    def test_desktop_config_resolution_not_on_desktop_root(self):
+        from pet.config import resolve_config_path
+        # explicit cli path always respected
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "my.json"
+            self.assertEqual(resolve_config_path(str(p)), p.resolve())
+
+
+
+
+class PermissionTests(unittest.TestCase):
+    def test_fetch_pending_approval_real_schema(self):
+        from pet.runtime_info import KimiRuntimeInfoReader
+        class FakeR(KimiRuntimeInfoReader):
+            payload = None
+            def _get_json(self, path):
+                return self.payload
+        r = FakeR(Path("none"))
+        r.payload = {"items": [{"kind": "approval", "interaction_id": "i1", "created_at": "2026-12-28T12:00:00Z",
+                                "request": {"tool_name": "Bash", "action": "Run command: npm test",
+                                            "tool_input_display": {"command": "npm test", "cwd": "D:/proj"}}}]}
+        out = r.fetch_pending_approval("session_1")
+        self.assertTrue(out["pending"])
+        self.assertEqual(out["action"], "Run command: npm test")
+        self.assertIn("npm test", out["detail"])
+        self.assertEqual(r.fetch_pending_approval("session_1")["count"], 1)
+
+        r.payload = {"items": [{"kind": "question", "request": {"questions": []}}]}
+        self.assertEqual(r.fetch_pending_approval("session_1"), {"pending": False})
+        r.payload = None
+        self.assertIsNone(r.fetch_pending_approval("session_1"))
+
+    def test_provider_permission_override_and_auto_restore(self):
+        from pet.providers.kimi_wire_provider import KimiWireProvider
+        with tempfile.TemporaryDirectory() as td:
+            wp = Path(td) / "sessions" / "wm1" / "sess_1" / "agents" / "main" / "wire.jsonl"
+            wp.parent.mkdir(parents=True)
+            wp.write_text(
+                json.dumps({"type": "turn.prompt", "time": 1000}) + "\n" +
+                json.dumps({"type": "context.append_loop_event", "time": 1001, "event": {"type": "tool.call", "name": "Bash", "args": {"command": "echo hi"}}}) + "\n",
+                encoding="utf-8")
+            prov = KimiWireProvider({"path": str(wp), "runtime_info": True}, Path(td))
+
+            class FakeRuntime:
+                mode = True
+                def fetch(self, sid, fb):
+                    return {"model_display": "K3.2 Flash", "model_id": "kimi-code/k3.2-flash", "thinking_effort": "high",
+                            "context_used": 100000, "context_max": 1048576}
+                def fetch_pending_approval(self, sid):
+                    if self.mode:
+                        return {"pending": True, "action": "等待授权: 运行命令", "detail": "npm test", "created_at": "2026-12-28T12:00:00Z"}
+                    return {"pending": False}
+
+            fr = FakeRuntime()
+            prov._runtime_reader = fr
+            r1 = prov.poll()
+            self.assertEqual(r1["state"], "permission")
+            self.assertEqual(r1["action"], "等待授权: 运行命令")
+            self.assertEqual(prov.state, "running")
+
+            fr.mode = False
+            r2 = prov.poll()
+            self.assertEqual(r2["state"], "running")
+            self.assertIn("正在工作", r2["action"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
