@@ -57,7 +57,7 @@ desktop-pet, kimi-code, ai-agent, python, pyside6, pyinstaller, windows, desktop
 第一只「不假装努力」的 Kimi 桌面小女仆上线，现在 Agent 状态也能跟着你到手机。
 
 ## 下载
-- `桌面宠物.exe`：Windows 10/11 直接双击运行，无需安装 Python，无需管理员权限（单文件内置运行时）。
+- `DesktopPet.exe`：Windows 10/11 直接双击运行，无需安装 Python，无需管理员权限（单文件内置运行时）。
 - `live-link.apk`：配套 Android App，通过 BLE 接收同一份真实状态。
 
 ## 亮点
@@ -136,7 +136,7 @@ Python 写的开源小工具，单文件直接双击就能跑。
 
 ## 三、发布前 30 秒检查清单
 
-1. 将已验证的 `桌面宠物.exe` 上传到 Release，并在发布说明中提供文件版本与 SHA-256 校验值。
+1. 将已验证的 `DesktopPet.exe` 上传到 Release，并在发布说明中提供文件版本与 SHA-256 校验值。
 2. 上传仓库代码前，在仓库根目录执行 `git status --short`，确认 `config.json`、日志、窗口状态和构建产物未被跟踪。使用 `git add` 明确选择要提交的源码、资源和文档，再执行提交与推送；不要执行不加选择的全量暂存。
 3. 上传后在仓库 **Settings → Social preview** 设置社交预览图（用 `github_social_preview.png`）。
 4. 角色形象是定制角色（带 K 字元素等），公开仓库发布前确认立绘在公开平台展示没有问题；文案末尾已附角色版权归属提醒。
