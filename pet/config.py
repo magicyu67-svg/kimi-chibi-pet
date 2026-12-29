@@ -35,6 +35,21 @@ DEFAULT_CONFIG = {
         "padding": 8,
         "bg_threshold": 32,
     },
+    "phone": {
+        "enabled": False,
+        "require_paired": True,
+        "client_id": "",
+        "access_token": "",
+        "phone_instance_id": "",
+        "resync_seconds": 30,
+        "device_name": "",
+        "service_uuid": "f4f8c2a1-6b3d-4e5f-9a7c-2d1b8e6a0c01",
+        "state_char_uuid": "f4f8c2a1-6b3d-4e5f-9a7c-2d1b8e6a0c02",
+        "context_interval_ms": 0,
+        "context_min_delta_pct": 1,
+        "idle_context_interval_ms": 0,
+        "idle_context_min_delta_pct": 1,
+    },
 }
 
 

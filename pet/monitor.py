@@ -1,7 +1,8 @@
 import logging
+import threading
 import time
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from .providers import SourceUnavailableError, create_provider
 from .providers.base import normalize_state, to_epoch_seconds
@@ -106,6 +107,8 @@ class StatusEvaluator:
             "model_effort_text": format_effort(effort),
             "model_tooltip": model_tooltip,
             "context_ratio": ctx_ratio,
+            "context_used": int(cu) if isinstance(cu, (int, float)) else None,
+            "context_max": int(cm) if isinstance(cm, (int, float)) else None,
             "context_pct": ctx_pct,
             "context_text": ctx_text,
             "context_tooltip": ctx_tooltip,
@@ -120,6 +123,7 @@ class StatusEvaluator:
 
 class StatusMonitor(QObject):
     updated = Signal(dict)
+    _poll_finished = Signal(object, object, object, bool, str, int)
 
     def __init__(self, source_cfg: dict, base_dir, poll_interval_ms: int = 2000,
                  timeout_seconds: float = 0, timeout_states=("running",), parent=None):
@@ -131,19 +135,35 @@ class StatusMonitor(QObject):
         self.provider = None
         self.demo_forced = False
         self._demo_provider = None
+        self._polling = False
+        self._pending_poll = False
+        self._poll_thread = None
+        self._stopped = False
+        self._generation = 0
         self.timer = QTimer(self)
         self.timer.setInterval(self.poll_interval_ms)
         self.timer.timeout.connect(self.poll_once)
+        self._poll_finished.connect(self._finish_poll, Qt.ConnectionType.QueuedConnection)
 
     def start(self) -> None:
+        self._stopped = False
         self._ensure_provider()
         self.timer.start()
         self.poll_once()
 
     def stop(self) -> None:
         self.timer.stop()
-        if self.provider:
-            self.provider.close()
+        self._stopped = True
+        self._generation += 1
+        self._pending_poll = False
+        if not self._polling:
+            self._close_provider()
+
+    def _close_provider(self) -> None:
+        provider = self.provider
+        self.provider = None
+        if provider is not None:
+            provider.close()
 
     def _ensure_provider(self) -> None:
         if self.demo_forced:
@@ -151,12 +171,11 @@ class StatusMonitor(QObject):
                 from .providers.demo_provider import DemoProvider
                 self._demo_provider = DemoProvider()
             if self.provider is not self._demo_provider:
-                if self.provider:
-                    self.provider.close()
+                self._close_provider()
                 self.provider = self._demo_provider
         else:
             if self.provider is self._demo_provider:
-                self.provider = None
+                self._close_provider()
             if self.provider is None:
                 self.provider = create_provider(self.source_cfg, self.base_dir)
 
@@ -165,8 +184,15 @@ class StatusMonitor(QObject):
         if self.demo_forced == enabled:
             return
         self.demo_forced = enabled
+        self._generation += 1
         self.evaluator._prev_main = None
         self.evaluator._prev_emit_key = None
+        if enabled and self._demo_provider is None:
+            from .providers.demo_provider import DemoProvider
+            self._demo_provider = DemoProvider()
+        if self._polling:
+            self._pending_poll = True
+            return
         self._ensure_provider()
         self.poll_once()
 
@@ -178,18 +204,53 @@ class StatusMonitor(QObject):
             self.poll_once()
 
     def poll_once(self) -> None:
+        if self._stopped:
+            return
+        if self._polling:
+            self._pending_poll = True
+            return
         self._ensure_provider()
+        provider = self.provider
+        self._polling = True
+        thread = threading.Thread(
+            target=self._poll_worker,
+            args=(provider, self._generation),
+            name="StatusMonitorPoll",
+            daemon=True,
+        )
+        self._poll_thread = thread
+        try:
+            thread.start()
+        except Exception:
+            self._polling = False
+            self._poll_thread = None
+            raise
+
+    def _poll_worker(self, provider, generation: int) -> None:
         raw = None
         err = None
         try:
-            raw = self.provider.poll()
+            raw = provider.poll()
         except SourceUnavailableError as e:
             err = str(e)
         except Exception as e:
             log.exception("状态轮询异常")
             err = f"{type(e).__name__}: {e}"
-        is_demo = bool(getattr(self.provider, "is_demo", False))
-        src_label = getattr(self.provider, "source_label", "")
-        result = self.evaluator.evaluate(raw, demo=is_demo, source_label=src_label, error=err)
-        if result is not None:
-            self.updated.emit(result)
+        is_demo = bool(getattr(provider, "is_demo", False))
+        src_label = getattr(provider, "source_label", "")
+        self._poll_finished.emit(raw, err, provider, is_demo, src_label, generation)
+
+    def _finish_poll(self, raw, err, provider, is_demo: bool, source_label: str, generation: int) -> None:
+        self._polling = False
+        self._poll_thread = None
+        if self._stopped:
+            if self.provider is provider:
+                self._close_provider()
+            return
+        if generation == self._generation:
+            result = self.evaluator.evaluate(raw, demo=is_demo, source_label=source_label, error=err)
+            if result is not None:
+                self.updated.emit(result)
+        if self._pending_poll:
+            self._pending_poll = False
+            self.poll_once()

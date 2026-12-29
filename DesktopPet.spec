@@ -22,7 +22,10 @@ a = Analysis(
     pathex=[ROOT],
     binaries=[],
     datas=datas,
-    hiddenimports=[],
+    hiddenimports=[
+        'bleak.backends.winrt.client',
+        'bleak.backends.winrt.scanner',
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

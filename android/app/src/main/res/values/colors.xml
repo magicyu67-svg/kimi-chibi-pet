@@ -1,0 +1,16 @@
+<resources>
+    <color name="ink">#FF202124</color>
+    <color name="muted">#FF667085</color>
+    <color name="surface">#FFF7F8FC</color>
+    <color name="accent">#FF4F46E5</color>
+    <color name="accent_dark">#FF3730A3</color>
+    <color name="connected_text">#FF166534</color>
+    <color name="connected_bg">#FFDCFCE7</color>
+    <color name="waiting_text">#FF92400E</color>
+    <color name="waiting_bg">#FFFEF3C7</color>
+    <color name="disconnected_text">#FFB91C1C</color>
+    <color name="disconnected_bg">#FFFEE2E2</color>
+    <color name="stopped_text">#FF475467</color>
+    <color name="stopped_bg">#FFEAECF0</color>
+    <color name="context_bg">#FFF5F3FF</color>
+</resources>

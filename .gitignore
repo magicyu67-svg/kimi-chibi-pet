@@ -12,3 +12,11 @@ status.json.tmp
 .pytest_cache/
 .idea/
 .vscode/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.android-build/
+android/.android-evidence/
+/config.json
+/downloads/

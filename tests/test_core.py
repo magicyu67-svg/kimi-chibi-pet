@@ -10,6 +10,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from pet.monitor import StatusEvaluator
+from pet.phone_link import PhoneLink, SERVICE_UUID, build_status_packet, encode_frames, parse_phone_advertisement
+from pet.window import apply_manual_rest
 from pet.providers.base import SourceUnavailableError, to_epoch_seconds
 from pet.providers.json_provider import JsonFileProvider
 from pet.providers.kimi_wire_provider import KimiWireProvider
@@ -81,6 +83,30 @@ class JsonProviderTests(unittest.TestCase):
             p.unlink()
             with self.assertRaises(SourceUnavailableError):
                 prov.poll()
+
+    def test_model_and_context_fields_are_preserved(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "st.json"
+            data = {
+                "state": "running",
+                "action": "正在测试",
+                "updated_at": 1700000000,
+                "model_id": "kimi-code/k3.2-flash",
+                "model_display": "K3.2 Flash",
+                "thinking_effort": "high",
+                "context_used": 524288,
+                "context_max": 1048576,
+            }
+            p.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            prov = JsonFileProvider({"path": str(p)}, td)
+            result = prov.poll()
+            for key in ("model_id", "model_display", "thinking_effort", "context_used", "context_max"):
+                self.assertEqual(result[key], data[key])
+
+            evaluated = StatusEvaluator(0).evaluate(result)
+            self.assertEqual(evaluated["model_label"], "K3.2 Flash · High")
+            self.assertEqual(evaluated["context_ratio"], 0.5)
+            self.assertEqual(evaluated["context_pct"], 50)
 
 
 class LogProviderTests(unittest.TestCase):
@@ -243,6 +269,101 @@ class EvaluatorTests(unittest.TestCase):
         self.assertEqual(labels, {"休息中", "工作中", "已完成", "出错", "需要授权"})
 
 
+class StatusMonitorTests(unittest.TestCase):
+    class SlowProvider:
+        is_demo = False
+        source_label = "slow"
+
+        def __init__(self, delay=0.15):
+            self.delay = delay
+            self.calls = 0
+            self.active = 0
+            self.max_active = 0
+            self.closed = False
+
+        def poll(self):
+            self.calls += 1
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+            try:
+                time.sleep(self.delay)
+                return {"state": "running", "action": "慢速测试", "updated_at": time.time()}
+            finally:
+                self.active -= 1
+
+        def close(self):
+            self.closed = True
+
+    def test_slow_provider_does_not_block_ui_timer(self):
+        from PySide6.QtCore import QCoreApplication, QTimer
+        from pet.monitor import StatusMonitor
+
+        app = QCoreApplication.instance() or QCoreApplication([])
+        provider = self.SlowProvider(0.35)
+        monitor = StatusMonitor({"type": "json"}, ".")
+        monitor.provider = provider
+        delays = []
+        results = []
+        started = time.monotonic()
+        monitor.updated.connect(results.append)
+        monitor.updated.connect(lambda _: app.quit())
+        QTimer.singleShot(0, monitor.poll_once)
+        QTimer.singleShot(50, lambda: delays.append(time.monotonic() - started))
+        QTimer.singleShot(2000, app.quit)
+        app.exec()
+        monitor.stop()
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(len(delays), 1)
+        self.assertLess(delays[0], 0.20)
+        self.assertTrue(provider.closed)
+
+    def test_repeated_polls_are_coalesced_without_overlap(self):
+        from PySide6.QtCore import QCoreApplication, QTimer
+        from pet.monitor import StatusMonitor
+
+        app = QCoreApplication.instance() or QCoreApplication([])
+        provider = self.SlowProvider(0.10)
+        monitor = StatusMonitor({"type": "json"}, ".")
+        monitor.provider = provider
+        for _ in range(5):
+            monitor.poll_once()
+
+        def check_done():
+            if provider.calls >= 2 and not monitor._polling:
+                app.quit()
+            else:
+                QTimer.singleShot(20, check_done)
+
+        QTimer.singleShot(0, check_done)
+        QTimer.singleShot(2000, app.quit)
+        app.exec()
+        monitor.stop()
+
+        self.assertEqual(provider.calls, 2)
+        self.assertEqual(provider.max_active, 1)
+
+    def test_slow_real_result_is_discarded_after_demo_switch(self):
+        from PySide6.QtCore import QCoreApplication, QTimer
+        from pet.monitor import StatusMonitor
+
+        app = QCoreApplication.instance() or QCoreApplication([])
+        provider = self.SlowProvider(0.15)
+        monitor = StatusMonitor({"type": "json"}, ".")
+        monitor.provider = provider
+        results = []
+        monitor.updated.connect(results.append)
+        monitor.updated.connect(lambda _: app.quit())
+        QTimer.singleShot(0, monitor.poll_once)
+        QTimer.singleShot(20, lambda: monitor.jump_demo_phase("success"))
+        QTimer.singleShot(2000, app.quit)
+        app.exec()
+        monitor.stop()
+
+        self.assertEqual(len(results), 1)
+        self.assertTrue(results[0]["demo"])
+        self.assertEqual(results[0]["state"], "success")
+        self.assertTrue(provider.closed)
 
 
 class RuntimeInfoTests(unittest.TestCase):
@@ -533,6 +654,135 @@ class ContextStabilityTests(unittest.TestCase):
                 self.assertEqual(r2["context_used"], 698000)
             finally:
                 kwp.time.monotonic = orig_time
+
+
+class PhoneLinkTests(unittest.TestCase):
+    def test_phone_advertisement_identity_and_pairing_flag(self):
+        self.assertEqual(
+            parse_phone_advertisement("f4f8c2a1-6b3d-4e5f-e0a9-0123456789ab"),
+            ("0123456789ab", False),
+        )
+        self.assertEqual(
+            parse_phone_advertisement("f4f8c2a1-6b3d-4e5f-e0a8-0123456789ab"),
+            ("0123456789ab", True),
+        )
+        self.assertIsNone(parse_phone_advertisement(SERVICE_UUID))
+
+    def test_manual_rest_transforms_phone_status_without_mutating_source(self):
+        original = {"state": "success", "action": "已完成", "context_used": 1234, "context_pct": 8}
+        result = apply_manual_rest(original, True)
+        self.assertEqual(result["state"], "idle")
+        self.assertEqual(result["context_used"], 1234)
+        self.assertEqual(original["state"], "success")
+        packet = json.loads(build_status_packet(result))
+        self.assertEqual(packet["state"], "idle")
+        self.assertNotIn("action", packet)
+        running = apply_manual_rest({"state": "running"}, True)
+        self.assertEqual(running["state"], "running")
+
+    def test_running_packet_excludes_operation_steps(self):
+        payload = build_status_packet({
+            "state": "running",
+            "action": "正在修改 secret_file.py",
+            "detail": "D:/private/secret_file.py",
+            "context_used": 1234,
+            "context_max": 10000,
+            "context_pct": 12,
+        })
+        packet = json.loads(payload)
+        self.assertEqual(packet["state"], "running")
+        self.assertNotIn("action", packet)
+        self.assertNotIn("detail", packet)
+        self.assertNotIn(b"secret_file", payload)
+        self.assertEqual(packet["context_pct"], 12)
+
+    def test_other_states_keep_short_message(self):
+        packet = json.loads(build_status_packet({
+            "state": "error", "action": "测试失败", "detail": "assert 1 == 2",
+        }))
+        self.assertEqual(packet["action"], "测试失败")
+        self.assertEqual(packet["detail"], "assert 1 == 2")
+
+    def test_ble_frames_round_trip_within_20_bytes(self):
+        payload = build_status_packet({"state": "permission", "action": "需要授权" * 20})
+        frames = encode_frames(payload, 37)
+        self.assertGreater(len(frames), 1)
+        self.assertTrue(all(len(frame) <= 20 for frame in frames))
+        self.assertTrue(all(frame[1] == 37 for frame in frames))
+        rebuilt = b"".join(frame[4:] for frame in frames)
+        self.assertEqual(rebuilt, payload)
+
+    def test_running_action_change_is_not_queued(self):
+        import queue
+        link = PhoneLink({"enabled": True})
+        link.submit({"state": "running", "action": "第一步"})
+        first = link._queue.get_nowait()
+        link.submit({"state": "running", "action": "第二步"})
+        with self.assertRaises(queue.Empty):
+            link._queue.get_nowait()
+        self.assertNotIn(b"\xe7\xac\xac", first)
+
+    def test_evaluator_exposes_exact_context_tokens_to_phone(self):
+        evaluator = StatusEvaluator()
+        result = evaluator.evaluate({
+            "state": "running", "action": "private step", "context_used": 45231, "context_max": 262144,
+        })
+        packet = json.loads(build_status_packet(result))
+        self.assertEqual(packet["context_used"], 45231)
+        self.assertEqual(packet["context_max"], 262144)
+        self.assertEqual(packet["context_pct"], 17)
+        self.assertNotIn("action", packet)
+
+    def test_same_percentage_token_change_follows_state_immediately(self):
+        import queue
+        from unittest import mock
+        link = PhoneLink({"enabled": True})
+        first = {"state": "running", "context_used": 1000, "context_max": 10000, "context_pct": 10}
+        changed = {"state": "running", "context_used": 1100, "context_max": 10000, "context_pct": 10}
+        with mock.patch("pet.phone_link.time.monotonic", side_effect=[100.0, 100.1, 108.0]):
+            link.submit(first)
+            link._queue.get_nowait()
+            link.submit(changed)
+            packet = json.loads(link._queue.get_nowait())
+            self.assertEqual(packet["context_used"], 1100)
+            link.submit(changed)
+            with self.assertRaises(queue.Empty):
+                link._queue.get_nowait()
+
+    def test_credentials_are_added_to_wire_packet(self):
+        import asyncio
+
+        class FakeClient:
+            def __init__(self):
+                self.writes = []
+
+            async def write_gatt_char(self, uuid, data, response=True):
+                self.writes.append(data)
+
+        link = PhoneLink({"enabled": True, "client_id": "pc-test", "access_token": "token-1234567890"})
+        client = FakeClient()
+        asyncio.run(link._write_payload(client, build_status_packet({"state": "running", "action": "private"})))
+        packet = json.loads(b"".join(frame[4:] for frame in client.writes))
+        self.assertEqual(packet["client_id"], "pc-test")
+        self.assertEqual(packet["access_token"], "token-1234567890")
+        self.assertNotIn("action", packet)
+
+    def test_fake_client_receives_complete_frame_sequence(self):
+        import asyncio
+
+        class FakeClient:
+            def __init__(self):
+                self.writes = []
+
+            async def write_gatt_char(self, uuid, data, response=True):
+                self.writes.append((uuid, data, response))
+
+        link = PhoneLink({"enabled": True})
+        client = FakeClient()
+        payload = build_status_packet({"state": "idle", "context_pct": 7})
+        asyncio.run(link._write_payload(client, payload))
+        self.assertEqual(b"".join(item[1][4:] for item in client.writes), payload)
+        self.assertTrue(all(item[2] for item in client.writes))
 
 
 if __name__ == "__main__":

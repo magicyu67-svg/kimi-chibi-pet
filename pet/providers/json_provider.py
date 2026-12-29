@@ -57,5 +57,8 @@ class JsonFileProvider(StatusProvider):
             "" if detail is None else str(detail),
             ts,
         )
+        for key in ("model_id", "model_display", "thinking_effort", "context_used", "context_max"):
+            if key in data:
+                out[key] = data[key]
         self._last_good = out
         return dict(out)

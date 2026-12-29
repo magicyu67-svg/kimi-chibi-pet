@@ -2,7 +2,7 @@
 
 本文件包含 GitHub 仓库信息、Release 发布文案和适合不同社区发布的宣传稿。配图全部使用脚本排版的真实立绘与真实窗口渲染卡片，不含桌面隐私信息，可放心直接发布。
 
-配图位置：`assets/promo/`（另在 `D:\桌面宠物\宣传图与文案\` 有一份可直接取用的副本）。
+配图位置：`assets/promo/`，发布时使用仓库内的配图文件。
 
 ---
 
@@ -18,16 +18,16 @@
 
 中文（带英文关键词，利于搜索）：
 
-> 不编进度、不报假动作的 Kimi Code 桌面宠物：真实状态联动（休息/工作/完成/需要授权）、模型与思考强度标签、上下文圆环，单文件 exe、鼠标穿透、全程本地运行。A local-first desktop pet for Kimi Code with real event-driven states.
+> 不编进度、不报假动作的 Kimi Code 桌面宠物。读取本机真实事件，把 Agent 的工作 / 完成 / 需授权 / 错误状态与上下文用量显示在桌面立绘上，并经蓝牙同步到安卓手机的 Android 16+ 常驻实时通知。
 
 英文（可选，替代或混合）：
 
-> A lightweight Kimi Code desktop pet built with Python & PySide6 that shows real agent states (idle/working/success/permission) with model & context token ring, click-through transparency and zero fake progress bars.
+> An honest desktop pet for Kimi Code: reads real local events only — never fakes progress. Shows agent status and context usage on your desktop, and mirrors it to an Android 16+ Live Update notification over BLE.
 
 ### 3. Topics 标签（复制到 About 右侧齿轮 → Topics）
 
 ```
-desktop-pet, kimi-code, pyside6, python, windows, desktop-widget, kimi, transparent-window, pyinstaller
+desktop-pet, kimi-code, ai-agent, python, pyside6, pyinstaller, windows, desktop-widget, kotlin, android, android-live-updates, android-notifications, bluetooth-low-energy, live-updates, local-first
 ```
 
 ### 4. Social Preview 社交分享封面（重要，效果拉满）
@@ -38,6 +38,13 @@ desktop-pet, kimi-code, pyside6, python, windows, desktop-widget, kimi, transpar
 
 上传后，别人把链接粘贴到微信、微博、V2EX、X/Twitter、Discord 时，预览大图就是这张横幅。
 
+### 6. README、Release 与发帖配图
+
+- README 顶部：`hero_banner.jpg`，对应「你的 AI 在干活，还是卡住了？看一眼就知道」。
+- README 四状态：`states_showcase.png` 与四张单状态图。
+- README 安卓互联、Release 或手机功能介绍：`assets/promo/android_notification_progressstyle.png`，展示 7 种通知状态与 4 档上下文变色。
+- 发帖或 Release 短文案建议使用 1～2 张：`hero_banner.jpg` 抓眼球，`android_notification_progressstyle.png` 展示手机端能力；四状态图可作为后续配图。
+
 ### 5. Releases 发布文案（可直接粘贴）
 
 **Release 标题**：`v1.0.0-beta · Kimi 桌面宠物首个公开测试版`
@@ -47,23 +54,26 @@ desktop-pet, kimi-code, pyside6, python, windows, desktop-widget, kimi, transpar
 **Release 正文**：
 
 ```markdown
-第一只「不假装努力」的 Kimi 桌面小女仆上线。
+第一只「不假装努力」的 Kimi 桌面小女仆上线，现在 Agent 状态也能跟着你到手机。
 
 ## 下载
 - `桌面宠物.exe`：Windows 10/11 直接双击运行，无需安装 Python，无需管理员权限（单文件内置运行时）。
+- `live-link.apk`：配套 Android App，通过 BLE 接收同一份真实状态。
 
 ## 亮点
-- 真实读取 Kimi Code 本地事件流 `wire.jsonl` 与本地回环接口，四状态切换立绘：休息中（云朵睡觉）、工作中（电脑前办公 + 蓝色胶囊）、已完成（原立绘轻跳 +「完成啦！」）、需要授权（红色胶囊 + 抱臂立绘 +「我没权限」气泡）。
-- 模型名称与思考强度标签实时跟随左下角选择器；上下文占用圆环与 Kimi 右侧面板同源，小于 50% 绿、50–80% 黄、大于 80% 红，悬停显示精确 token 数。
-- 不显示百分比进度条，也不编造动作步骤；没有具体动作时坦白写「正在工作（未提供具体步骤）」。
-- 透明空白鼠标穿透、滚轮缩放记忆、双击隐藏人物、单实例防多开、锁屏解锁自动恢复最新状态。
-- 默认立绘抠图离线完成，本地令牌只发给 127.0.0.1，不上传任何本地文件或账号凭证。
+- 真实读取 Kimi Code 本地事件流 `wire.jsonl` 与回环 HTTP/WebSocket：休息、工作、完成、授权与错误都来自真实事件，不编造进度或操作步骤。
+- 模型名称、思考强度和上下文占用与本机接口同源；收到真实完成事件才展示完成反馈。
+- 配套 Live link 在 Android 16+ 使用 `Notification.ProgressStyle` 常驻实时通知：5 种 Agent 状态加等待与断连共 7 种通知状态，4 段进度条按上下文占用绿 → 蓝 → 黄 → 红变色。
+- 完成、需要权限和错误通过高重要性渠道震动弹出；除等待数据外，其余状态可请求状态栏实时胶囊。
+- 6 位配对码完成手机配对，凭证只保存在双端本地，之后自动重连。
+- `running` 状态的数据包只包含状态和上下文用量，不包含操作步骤或文件路径。
+- 透明空白鼠标穿透、滚轮缩放记忆、双击隐藏人物、单实例防多开，另支持 `--demo` 演示模式。
 
 ## 其他数据源
-除了默认连接 Kimi Code，也支持配置本地 JSON 状态文件（字段与状态映射自定义）和文本日志（正则规则增量提取），附本地 HTTP 桥接脚本供网页状态接入。
+除了默认连接 Kimi Code，也支持配置本地 JSON 状态文件和文本日志，附本地 HTTP 桥接脚本供网页状态接入。
 
 ## 隐私说明
-本地接口令牌 `server.token` 仅用于本机 127.0.0.1 回环接口鉴权，程序本身无任何遥测和外发上传。
+本地接口令牌只用于本机回环接口鉴权；电脑与手机之间使用点对点 BLE，程序本身无遥测和文件上传。
 ```
 
 ---
@@ -126,7 +136,7 @@ Python 写的开源小工具，单文件直接双击就能跑。
 
 ## 三、发布前 30 秒检查清单
 
-1. 上传 Release 的 `桌面宠物.exe`：直接从 `D:\桌面宠物\桌面宠物.exe` 复制上传即可（这是已经验证过的单文件版本）。
-2. 上传仓库代码：建议直接把 **`D:\DesktopPet-GitHub`** 文件夹作为 Git 仓库根目录 `git init && git add . && git commit && git push`（该目录已配好 `.gitignore`，不会提交日志和个人窗口位置文件）。
+1. 将已验证的 `桌面宠物.exe` 上传到 Release，并在发布说明中提供文件版本与 SHA-256 校验值。
+2. 上传仓库代码前，在仓库根目录执行 `git status --short`，确认 `config.json`、日志、窗口状态和构建产物未被跟踪。使用 `git add` 明确选择要提交的源码、资源和文档，再执行提交与推送；不要执行不加选择的全量暂存。
 3. 上传后在仓库 **Settings → Social preview** 设置社交预览图（用 `github_social_preview.png`）。
 4. 角色形象是定制角色（带 K 字元素等），公开仓库发布前确认立绘在公开平台展示没有问题；文案末尾已附角色版权归属提醒。

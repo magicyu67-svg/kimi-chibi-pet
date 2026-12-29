@@ -5,7 +5,8 @@
 <h1 align="center">Kimi Code Desktop Pet</h1>
 
 <p align="center">
-  <b>不编进度，不报假动作。她只告诉你 Kimi 真正在做什么。</b>
+  <b>你的 AI 在干活，还是卡住了？看一眼就知道。</b><br>
+  不编进度，不报假动作。她只告诉你 Kimi 真正在做什么。
 </p>
 
 <p align="center">
@@ -61,10 +62,13 @@ REM 1. 创建 Python 3.11 虚拟环境（3.12+ 亦可）
 py -3.11 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 
-REM 2. 启动（默认真实 Kimi 监控）
+REM 2. 从脱敏示例创建本地配置（config.json 不纳入 Git）
+copy config.example.json config.json
+
+REM 3. 启动（默认真实 Kimi 监控）
 .venv\Scripts\python.exe -m pet --config config.json
 
-REM 3. 或直接双击 run.bat / run_demo.bat
+REM 4. 或直接双击 run.bat / run_demo.bat
 ```
 
 ### 演示模式（不依赖 Kimi 也能试玩全部状态）
@@ -78,6 +82,31 @@ python -m pet --demo --demo-phase permission
 ```
 
 也可以运行中右键 →「单独测试状态」一键预览授权、出错或休息状态，取消勾选「演示模式」立即回到真实监控。
+
+---
+
+## 安卓蓝牙互联（接收测试版）
+
+配套安卓工程在 `android/`，APK 构建产物为 `android/app/build/outputs/apk/debug/app-debug.apk`。安装后打开 **Live link**（主页中文标题为“双端互联”），授予“附近的设备”和通知权限。首次使用先在手机端点击“配对电脑”生成 6 位配对码，再在桌宠右键菜单选择“配对新手机”并输入该码；双端保存本应用专用授权凭证，之后自动重连，不依赖 Windows / Android 系统绑定。电脑端 `config.json` 的 `phone.enabled` 需为 `true`，`phone.require_paired` 默认为 `true`。
+
+电脑协议同步五种 Agent 状态与上下文用量；手机 App 加上“等待数据”和“断连”，共呈现 **7 种通知状态**。Android 16 及更高版本使用 `Notification.ProgressStyle` 与 Live Updates 晋级接口显示同一条常驻实时通知，其中 6 种状态请求状态栏实时胶囊；完成、需要权限和错误通过高重要性渠道主动震动弹出，不额外生成第二条通知。上下文占用按 0–24% 绿色、25–49% 蓝色、50–74% 黄色、75–100% 红色显示，权限和错误固定红色，休息与断连固定灰色。旧版安卓使用系统普通进度条。`工作中` 只发送 `running` 和上下文数据，具体操作步骤与路径不会进入蓝牙数据包；其他状态可附带简短完成、授权或错误信息。数据使用自定义 BLE GATT 服务和 20 字节内的小分包，手机端重组后显示。
+
+<p align="center">
+  <img src="assets/promo/android_notification_progressstyle.png" alt="Live link 安卓实时通知：7 种状态与 4 档上下文变色" width="100%">
+</p>
+
+```json
+"phone": {
+  "enabled": true,
+  "device_name": "",
+  "context_interval_ms": 0,
+  "context_min_delta_pct": 1,
+  "idle_context_interval_ms": 0,
+  "idle_context_min_delta_pct": 1
+}
+```
+
+`device_name` 默认为空，按广播中的服务 UUID 自动识别；只有存在多个接收端时才需要填写设备名。安卓源码可用 Android Studio 打开，或在配置好 JDK 17 / Android SDK 后运行 `gradlew.bat :app:assembleDebug`。
 
 ---
 
@@ -100,7 +129,7 @@ python -m pet --demo --demo-phase permission
 
 ## 状态数据来源（绝不造假）
 
-数据读取层全部实现 `StatusProvider` 接口（`pet/providers/base.py`），与 UI 分离、每 2 秒轮询一次，支持四种来源：
+数据读取层全部实现 `StatusProvider` 接口（`pet/providers/base.py`），与 UI 分离、每 2 秒轮询一次；轮询在后台单线程执行，慢速接口不会阻塞 UI，重复轮询会自动合并。支持四种来源：
 
 1. **`kimi_wire`（默认）**：增量读取 Kimi Code 真实事件流 `~/.kimi-code/sessions/*/*/agents/main/wire.jsonl`（只读新增字节、自动处理半行/截断/轮替），动作来自真实 `tool.call` 的 `name` 与 `args`；模型与上下文来自本机 Kimi Code 内置的 **`http://127.0.0.1`** 回环接口（与右侧上下文统计面板同源）；授权状态来自 `/interactions` 里真实的 `kind == "approval"` 待处理项。
 2. **`json`（本地 JSON 文件）**：配置文件路径、四个字段名、点号嵌套路径和中文/自定义 `state_map` 状态映射表。
@@ -166,11 +195,13 @@ python -m unittest discover -s tests -v
 │   ├── image_prep.py        # 离线抠图与多立绘准备
 │   ├── runtime_info.py      # 本地回环 HTTP 接口读取（仅 127.0.0.1）
 │   ├── ws_client.py         # 纯标准库 WebSocket 实时模型/思考强度/上下文推送
+│   ├── phone_link.py        # 安卓 BLE 状态发送、分包、节流与自动重连
 │   └── providers/           # StatusProvider 接口及四种数据源实现
+├── android/                 # 原生 Kotlin 安卓端（GATT Server、状态页与 ProgressStyle 通知）
 ├── tools/                   # 抠图脚本、本地 HTTP 桥接、宣传图生成脚本
-├── tests/                   # 21 项单元测试
+├── tests/                   # 39 项单元测试
 ├── DesktopPet.spec          # PyInstaller 配置
-└── config.json              # 默认配置
+└── config.example.json      # 脱敏配置示例；本地 config.json 不纳入 Git
 ```
 
 重新生成仓库里的 4 张宣传图与单状态渲染图（直接渲染真实 `PetWindow` 并排版）：

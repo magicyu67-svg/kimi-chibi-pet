@@ -177,6 +177,19 @@ def main(argv: list[str] | None = None) -> int:
     window.show()
     if not args.self_test:
         QTimer.singleShot(450, window.ensure_dwm_reveal)
+    phone_link = None
+    if not args.self_test:
+        from .phone_link import PhoneLink
+        phone_cfg = dict(cfg.get("phone", {}))
+        phone_cfg["_config_path"] = str(cfg_path)
+        phone_link = PhoneLink(phone_cfg)
+        window.phone_link = phone_link
+        window.phone_status.connect(phone_link.submit)
+        phone_link.start()
+        app.aboutToQuit.connect(phone_link.stop)
+
+    if args.self_test and args.screenshot_dir:
+        monitor.set_demo(True)
     monitor.start()
     app.aboutToQuit.connect(monitor.stop)
 

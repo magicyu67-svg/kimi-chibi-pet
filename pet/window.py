@@ -8,14 +8,14 @@ import time
 
 import numpy as np
 from PIL import Image
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QCursor,
     QIcon,
     QPainter,
     QPixmap,
 )
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QToolTip, QWidget
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QSystemTrayIcon, QToolTip, QWidget
 
 from .card import compute_card_layout, draw_bubble, draw_card, smooth_ring_ratio, accept_context_target
 from .config import load_window_state, save_window_state
@@ -75,7 +75,18 @@ H_NO_CARD = 436.0
 H_CARD_ONLY = 138.0
 
 
+def apply_manual_rest(status: dict, enabled: bool) -> dict:
+    disp = dict(status)
+    if enabled and disp.get("state") in ("success", "idle"):
+        disp["state"] = "idle"
+        disp["main_text"] = "休息中"
+        disp["action_changed"] = False
+        disp["tooltip"] = (disp.get("tooltip") or "") + "\n（手动休息模式：新任务开始后自动恢复）"
+    return disp
+
+
 class PetWindow(QWidget):
+    phone_status = Signal(dict)
     def __init__(self, cfg: dict, cfg_path: Path, sprites: dict, monitor, state_path: Path, icon_path: Path | None = None):
         super().__init__()
         self.cfg = cfg
@@ -123,6 +134,7 @@ class PetWindow(QWidget):
 
         self.particles = ParticleField()
         self.manual_rest = False
+        self.phone_link = None
         self.status = {
             "state": "idle",
             "main_text": "休息中",
@@ -279,9 +291,28 @@ class PetWindow(QWidget):
         sub.addAction("恢复自动演示循环").triggered.connect(self._demo_clear_manual)
 
         menu.addSeparator()
+        if self.phone_link is not None and self.phone_link.enabled:
+            menu.addAction("配对新手机（60 秒）").triggered.connect(self.request_phone_pairing)
+        menu.addSeparator()
         act_quit = menu.addAction("退出")
         act_quit.triggered.connect(self.quit_app)
         return menu
+
+    def request_phone_pairing(self) -> None:
+        if self.phone_link is None:
+            return
+        code, ok = QInputDialog.getText(self, "手机配对", "输入手机显示的 6 位配对码：")
+        code = code.strip()
+        if not ok:
+            return
+        if len(code) != 6 or not code.isdigit():
+            self.tray.showMessage("手机配对", "配对码应为 6 位数字。", self._icon, 3000)
+            return
+        self.phone_link.request_pairing(code)
+        try:
+            self.tray.showMessage("手机配对", "正在验证配对码并连接手机。", self._icon, 3000)
+        except Exception:
+            pass
 
     def _demo_clear_manual(self) -> None:
         dp = getattr(self.monitor, "_demo_provider", None)
@@ -395,12 +426,7 @@ class PetWindow(QWidget):
 
     def _apply_status_view(self) -> None:
         old_key = self._sprite_key()
-        disp = dict(self._raw_status)
-        if self.manual_rest and disp.get("state") in ("success", "idle"):
-            disp["state"] = "idle"
-            disp["main_text"] = "休息中"
-            disp["action_changed"] = False
-            disp["tooltip"] = (disp.get("tooltip") or "") + "\n（手动休息模式：新任务开始后自动恢复）"
+        disp = apply_manual_rest(self._raw_status, self.manual_rest)
         self.status = disp
         new_key = self._sprite_key()
         if new_key != old_key and self.anim_enabled:
@@ -410,6 +436,7 @@ class PetWindow(QWidget):
             self._prev_sprite_key = None
             self._fade_t0 = None
         self.update()
+        self.phone_status.emit(dict(self.status))
 
     def _sprite_key(self) -> str:
         s = self.status.get("state", "idle")

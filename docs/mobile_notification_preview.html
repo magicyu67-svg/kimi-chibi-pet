@@ -1,0 +1,971 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kimi 桌宠 · 手机端实时通知界面原型</title>
+  <style>
+    :root {
+      --ink: #202124;
+      --muted: #667085;
+      --surface: #f7f8fc;
+      --card: #ffffff;
+      --border: #e4e7ec;
+      --accent: #4f46e5;
+      --accent-dark: #3730a3;
+      --accent-bg: #f5f3ff;
+
+      --connected-text: #166534;
+      --connected-bg: #dcfce7;
+      --waiting-text: #92400e;
+      --waiting-bg: #fef3c7;
+      --danger-text: #b91c1c;
+      --danger-bg: #fee2e2;
+      --stopped-text: #475467;
+      --stopped-bg: #eaecf0;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: linear-gradient(135deg, #eef2ff 0%, #f8fafc 55%, #f1f5f9 100%);
+      color: var(--ink);
+      min-height: 100vh;
+      padding: 32px 20px 48px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .page-header {
+      text-align: center;
+      max-width: 760px;
+    }
+    .page-header h1 {
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--ink);
+      letter-spacing: -0.02em;
+    }
+    .page-header p {
+      margin-top: 6px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .stage {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: flex-start;
+      gap: 32px;
+      width: 100%;
+      max-width: 960px;
+    }
+
+    /* Phone Frame */
+    .phone-frame {
+      width: 390px;
+      height: 820px;
+      background: #111827;
+      border-radius: 46px;
+      padding: 12px;
+      box-shadow: 0 28px 60px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(255,255,255,0.08) inset;
+      position: relative;
+      flex-shrink: 0;
+    }
+    .phone-screen {
+      width: 100%;
+      height: 100%;
+      background: var(--surface);
+      border-radius: 36px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    /* Status bar */
+    .status-bar {
+      height: 36px;
+      padding: 10px 22px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink);
+      flex-shrink: 0;
+    }
+    .status-icons {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .notch {
+      width: 96px;
+      height: 22px;
+      background: #111827;
+      border-radius: 12px;
+      position: absolute;
+      top: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+    }
+
+    /* Floating System Banner Preview */
+    .banner-slot {
+      position: absolute;
+      top: 40px;
+      left: 12px;
+      right: 12px;
+      z-index: 30;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(-16px);
+      transition: all 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .banner-slot.show {
+      pointer-events: auto;
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .system-banner {
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 12px 14px;
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+    .banner-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      flex-shrink: 0;
+    }
+    .banner-body { flex: 1; min-width: 0; }
+    .banner-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink);
+      display: flex;
+      justify-content: space-between;
+    }
+    .banner-title span.time { font-size: 11px; font-weight: 400; color: var(--muted); }
+    .banner-desc {
+      margin-top: 2px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+
+    /* App Header */
+    .app-header {
+      padding: 14px 20px 10px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .app-title {
+      font-size: 26px;
+      font-weight: 700;
+      color: var(--ink);
+      line-height: 1.15;
+    }
+    .conn-pill {
+      margin-top: 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--connected-bg);
+      color: var(--connected-text);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .conn-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .header-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 4px;
+    }
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--ink);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      transition: background 0.15s;
+    }
+    .icon-btn:hover { background: #f2f4f7; }
+
+    /* Filter Chips */
+    .filters {
+      padding: 4px 20px 12px;
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      flex-shrink: 0;
+    }
+    .filters::-webkit-scrollbar { display: none; }
+    .chip {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 7px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .chip.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .chip .badge {
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--danger-bg);
+      color: var(--danger-text);
+    }
+    .chip.active .badge {
+      background: rgba(255,255,255,0.25);
+      color: #fff;
+    }
+
+    /* Notification Feed */
+    .feed {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 20px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .feed::-webkit-scrollbar { width: 4px; }
+    .feed::-webkit-scrollbar-thumb { background: #d0d5dd; border-radius: 4px; }
+
+    .notif-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 15px 16px;
+      position: relative;
+      overflow: hidden;
+      transition: transform 0.15s, opacity 0.2s;
+    }
+    .notif-card::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 4px;
+      background: var(--border);
+    }
+    .notif-card.type-permission::before { background: var(--danger-text); }
+    .notif-card.type-error::before { background: var(--danger-text); }
+    .notif-card.type-running::before { background: var(--accent); }
+    .notif-card.type-success::before { background: var(--connected-text); }
+    .notif-card.type-idle::before { background: #98a2b3; }
+
+    .notif-card.unread {
+      border-color: #fecaca;
+      background: #fffbfb;
+    }
+
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .state-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .type-permission .state-tag,
+    .type-error .state-tag {
+      background: var(--danger-bg);
+      color: var(--danger-text);
+    }
+    .type-running .state-tag {
+      background: var(--accent-bg);
+      color: var(--accent-dark);
+    }
+    .type-success .state-tag {
+      background: var(--connected-bg);
+      color: var(--connected-text);
+    }
+    .type-idle .state-tag {
+      background: var(--stopped-bg);
+      color: var(--stopped-text);
+    }
+    .card-time {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .card-message {
+      margin-top: 8px;
+      font-size: 14px;
+      color: var(--ink);
+      line-height: 1.45;
+      font-weight: 500;
+    }
+    .card-sub {
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .ctx-row {
+      margin-top: 10px;
+      background: var(--accent-bg);
+      border-radius: 12px;
+      padding: 8px 10px;
+    }
+    .ctx-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--accent-dark);
+      font-weight: 600;
+    }
+    .ctx-bar {
+      margin-top: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: #e0e7ff;
+      overflow: hidden;
+    }
+    .ctx-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width 0.3s ease;
+    }
+
+    .card-actions {
+      margin-top: 10px;
+      display: flex;
+      justify-content: flex-end;
+    }
+    .ack-btn {
+      border: none;
+      background: var(--danger-text);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .ack-btn:hover { opacity: 0.92; }
+
+    .empty-state {
+      text-align: center;
+      padding: 48px 16px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    /* Home Indicator */
+    .home-bar {
+      height: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .home-bar span {
+      width: 120px;
+      height: 4px;
+      border-radius: 999px;
+      background: #cbd5e1;
+    }
+
+    /* Settings Sheet inside phone */
+    .sheet-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.35);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+      z-index: 40;
+      display: flex;
+      align-items: flex-end;
+    }
+    .sheet-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .sheet {
+      width: 100%;
+      background: var(--card);
+      border-radius: 26px 26px 0 0;
+      padding: 18px 20px 28px;
+      transform: translateY(100%);
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .sheet-backdrop.open .sheet { transform: translateY(0); }
+    .sheet-handle {
+      width: 40px;
+      height: 4px;
+      border-radius: 999px;
+      background: #d0d5dd;
+      margin: 0 auto 14px;
+    }
+    .sheet h3 { font-size: 17px; font-weight: 700; margin-bottom: 12px; }
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 0;
+      border-bottom: 1px solid #f2f4f7;
+    }
+    .setting-row:last-of-type { border-bottom: none; }
+    .setting-label { font-size: 14px; font-weight: 600; color: var(--ink); }
+    .setting-desc { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    /* Toggle Switch */
+    .switch {
+      position: relative;
+      width: 44px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      inset: 0;
+      background: #d0d5dd;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: 0.2s;
+    }
+    .slider::before {
+      content: "";
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      left: 3px;
+      top: 3px;
+      background: #fff;
+      border-radius: 50%;
+      transition: 0.2s;
+    }
+    .switch input:checked + .slider { background: var(--accent); }
+    .switch input:checked + .slider::before { transform: translateX(20px); }
+
+    /* Side Panel (System Shade Preview + Simulator) */
+    .side-panel {
+      width: 360px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .panel-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 18px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+    }
+    .panel-card h2 {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink);
+      margin-bottom: 4px;
+    }
+    .panel-card p.hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 14px;
+      line-height: 1.45;
+    }
+
+    .shade-notif {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+    }
+    .shade-notif:last-child { margin-bottom: 0; }
+    .shade-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .shade-title { font-size: 13px; font-weight: 700; color: var(--ink); }
+    .shade-body { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .shade-pill {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--stopped-bg);
+      color: var(--stopped-text);
+    }
+    .shade-pill.high { background: var(--danger-bg); color: var(--danger-text); }
+
+    .sim-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .sim-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 10px 12px;
+      border-radius: 12px;
+      cursor: pointer;
+      text-align: left;
+      transition: all 0.15s;
+    }
+    .sim-btn:hover { background: #eef2ff; border-color: #c7d2fe; color: var(--accent-dark); }
+    .sim-btn.danger:hover { background: var(--danger-bg); border-color: #fecaca; color: var(--danger-text); }
+    .sim-btn.success:hover { background: var(--connected-bg); border-color: #bbf7d0; color: var(--connected-text); }
+  </style>
+</head>
+<body>
+  <div class="page-header">
+    <h1>Kimi 桌宠 · 手机端实时通知界面原型</h1>
+    <p>复用安卓端 Material 3 配色与 BLE 协议隐私规则（工作中仅展示状态与上下文占比，不含步骤与路径）</p>
+  </div>
+
+  <div class="stage">
+    <!-- 手机端原型 -->
+    <div class="phone-frame">
+      <div class="phone-screen">
+        <div class="notch"></div>
+
+        <!-- 顶部系统横幅预览 -->
+        <div id="bannerSlot" class="banner-slot">
+          <div class="system-banner">
+            <div id="bannerIcon" class="banner-icon" style="background: var(--danger-bg); color: var(--danger-text);">!</div>
+            <div class="banner-body">
+              <div class="banner-title">
+                <span id="bannerTitle">需要授权</span>
+                <span class="time">刚刚</span>
+              </div>
+              <div id="bannerDesc" class="banner-desc">Kimi 请求执行工具，请回到电脑端确认</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="status-bar">
+          <span>13:16</span>
+          <div class="status-icons">
+            <span>5G</span>
+            <span>●</span>
+            <span>92%</span>
+          </div>
+        </div>
+
+        <div class="app-header">
+          <div>
+            <div class="app-title">实时通知</div>
+            <div class="conn-pill">
+              <span class="conn-dot"></span>
+              已连接 · Kimi 桌宠
+            </div>
+          </div>
+          <div class="header-actions">
+            <button class="icon-btn" id="clearBtn" title="清空通知">🗑</button>
+            <button class="icon-btn" id="settingsBtn" title="通知规则">⚙</button>
+          </div>
+        </div>
+
+        <div class="filters" id="filters">
+          <button class="chip active" data-filter="all">全部</button>
+          <button class="chip" data-filter="attention">待处理 <span class="badge" id="attentionCount">1</span></button>
+          <button class="chip" data-filter="success">已完成</button>
+          <button class="chip" data-filter="running">进行中</button>
+        </div>
+
+        <div class="feed" id="feed"></div>
+
+        <div class="home-bar"><span></span></div>
+
+        <!-- 通知规则弹窗 -->
+        <div class="sheet-backdrop" id="sheetBackdrop">
+          <div class="sheet">
+            <div class="sheet-handle"></div>
+            <h3>通知规则</h3>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">授权提醒</div>
+                <div class="setting-desc">进入「需要授权」时弹出横幅并震动</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="rulePerm" checked /><span class="slider"></span></label>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">出错提醒</div>
+                <div class="setting-desc">任务发生异常时立即高优先级通知</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="ruleErr" checked /><span class="slider"></span></label>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">完成提醒</div>
+                <div class="setting-desc">收到任务完成状态时推送横幅</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="ruleOk" checked /><span class="slider"></span></label>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">震动反馈</div>
+                <div class="setting-desc">高优先级通知同时触发短震动</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="ruleVib" checked /><span class="slider"></span></label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右侧说明与模拟区 -->
+    <div class="side-panel">
+      <div class="panel-card">
+        <h2>Android 系统通知栏（双通道）</h2>
+        <p class="hint">常驻通知保持静默更新上下文；高优先级通道仅在授权/出错/完成时弹出横幅。</p>
+
+        <div class="shade-notif">
+          <div class="shade-head">
+            <span>Kimi 桌宠互联 · 常驻状态</span>
+            <span class="shade-pill">静默</span>
+          </div>
+          <div class="shade-title" id="shadeOngoingTitle">工作中</div>
+          <div class="shade-body" id="shadeOngoingBody">上下文 42% · 84k / 200k</div>
+          <div class="ctx-bar" style="margin-top:8px;">
+            <div class="ctx-fill" id="shadeOngoingBar" style="width:42%;"></div>
+          </div>
+        </div>
+
+        <div class="shade-notif">
+          <div class="shade-head">
+            <span>Kimi 桌宠互联 · 即时提醒</span>
+            <span class="shade-pill high">高优先级</span>
+          </div>
+          <div class="shade-title">需要授权 — 请回到电脑确认</div>
+          <div class="shade-body">Kimi 正在等待工具执行授权（点击“已阅”清除高亮）</div>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <h2>模拟 BLE 状态推送</h2>
+        <p class="hint">点击下方按钮，体验新事件到达时的卡片合并、未读角标与顶部横幅效果。</p>
+        <div class="sim-grid">
+          <button class="sim-btn danger" onclick="pushEvent('permission')">⚠ 推送：需要授权</button>
+          <button class="sim-btn danger" onclick="pushEvent('error')">✕ 推送：出错</button>
+          <button class="sim-btn" onclick="pushEvent('running')">● 更新：工作中</button>
+          <button class="sim-btn success" onclick="pushEvent('success')">✓ 推送：已完成</button>
+          <button class="sim-btn" onclick="pushEvent('idle')" style="grid-column: span 2;">○ 推送：休息中</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const META = {
+      permission: { label: "需要授权", icon: "⚠", bg: "#fee2e2", color: "#b91c1c" },
+      error:      { label: "出错",     icon: "✕", bg: "#fee2e2", color: "#b91c1c" },
+      running:    { label: "工作中",   icon: "●", bg: "#f5f3ff", color: "#3730a3" },
+      success:    { label: "已完成",   icon: "✓", bg: "#dcfce7", color: "#166534" },
+      idle:       { label: "休息中",   icon: "○", bg: "#eaecf0", color: "#475467" },
+    };
+
+    let currentFilter = "all";
+    let nextId = 6;
+    let bannerTimer = null;
+
+    let items = [
+      {
+        id: 1,
+        type: "permission",
+        time: "刚刚",
+        message: "Kimi 请求执行工具，请回到电脑端确认",
+        sub: "等待授权中",
+        ctxPct: 42,
+        ctxText: "84k / 200k",
+        unread: true
+      },
+      {
+        id: 2,
+        type: "running",
+        time: "13:15",
+        message: "任务进行中",
+        sub: "出于隐私保护，蓝牙数据包不包含具体步骤与路径",
+        ctxPct: 38,
+        ctxText: "76k / 200k",
+        unread: false
+      },
+      {
+        id: 3,
+        type: "success",
+        time: "13:10",
+        message: "本轮任务已结束",
+        sub: "收到 turn.ended (completed)",
+        ctxPct: null,
+        ctxText: null,
+        unread: false
+      },
+      {
+        id: 4,
+        type: "error",
+        time: "13:02",
+        message: "连接本机回环接口超时",
+        sub: "已自动重试",
+        ctxPct: null,
+        ctxText: null,
+        unread: false
+      },
+      {
+        id: 5,
+        type: "idle",
+        time: "12:55",
+        message: "已回到休息状态",
+        sub: "等待新任务启动",
+        ctxPct: null,
+        ctxText: null,
+        unread: false
+      }
+    ];
+
+    function nowTime() {
+      const d = new Date();
+      return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+    }
+
+    function showBanner(type, title, desc) {
+      const m = META[type];
+      const slot = document.getElementById("bannerSlot");
+      const icon = document.getElementById("bannerIcon");
+      icon.textContent = m.icon;
+      icon.style.background = m.bg;
+      icon.style.color = m.color;
+      document.getElementById("bannerTitle").textContent = title;
+      document.getElementById("bannerDesc").textContent = desc;
+      slot.classList.add("show");
+      clearTimeout(bannerTimer);
+      bannerTimer = setTimeout(() => slot.classList.remove("show"), 3200);
+    }
+
+    function ackItem(id) {
+      const target = items.find(i => i.id === id);
+      if (target) target.unread = false;
+      render();
+    }
+
+    function pushEvent(type) {
+      const pct = Math.min(95, Math.max(12, Math.floor(Math.random() * 70) + 20));
+      const used = Math.round(pct * 2);
+      const t = nowTime();
+
+      if (type === "running") {
+        // 连续 running 合并更新同一条
+        const existing = items.find(i => i.type === "running");
+        if (existing) {
+          existing.time = t;
+          existing.ctxPct = pct;
+          existing.ctxText = `${used}k / 200k`;
+          items = [existing, ...items.filter(i => i.id !== existing.id)];
+        } else {
+          items.unshift({
+            id: nextId++,
+            type: "running",
+            time: t,
+            message: "任务进行中",
+            sub: "出于隐私保护，蓝牙数据包不包含具体步骤与路径",
+            ctxPct: pct,
+            ctxText: `${used}k / 200k`,
+            unread: false
+          });
+        }
+        document.getElementById("shadeOngoingTitle").textContent = "工作中";
+        document.getElementById("shadeOngoingBody").textContent = `上下文 ${pct}% · ${used}k / 200k`;
+        document.getElementById("shadeOngoingBar").style.width = `${pct}%`;
+        render();
+        return;
+      }
+
+      if (type === "permission") {
+        items.unshift({
+          id: nextId++,
+          type: "permission",
+          time: t,
+          message: "Kimi 请求执行工具，请回到电脑端确认",
+          sub: "等待授权中",
+          ctxPct: pct,
+          ctxText: `${used}k / 200k`,
+          unread: true
+        });
+        if (document.getElementById("rulePerm").checked) {
+          showBanner("permission", "需要授权", "请回到电脑端确认工具执行请求");
+        }
+      } else if (type === "error") {
+        items.unshift({
+          id: nextId++,
+          type: "error",
+          time: t,
+          message: "任务执行出错，请查看电脑端详情",
+          sub: "BLE 状态同步",
+          ctxPct: pct,
+          ctxText: `${used}k / 200k`,
+          unread: true
+        });
+        if (document.getElementById("ruleErr").checked) {
+          showBanner("error", "任务出错", "任务执行异常，请回到电脑端查看");
+        }
+      } else if (type === "success") {
+        items.unshift({
+          id: nextId++,
+          type: "success",
+          time: t,
+          message: "本轮任务已结束",
+          sub: "收到 turn.ended (completed)",
+          ctxPct: null,
+          ctxText: null,
+          unread: false
+        });
+        if (document.getElementById("ruleOk").checked) {
+          showBanner("success", "已完成", "本轮任务已结束");
+        }
+      } else {
+        items.unshift({
+          id: nextId++,
+          type: "idle",
+          time: t,
+          message: "已回到休息状态",
+          sub: "等待新任务启动",
+          ctxPct: null,
+          ctxText: null,
+          unread: false
+        });
+        document.getElementById("shadeOngoingTitle").textContent = "休息中";
+        document.getElementById("shadeOngoingBody").textContent = "当前无进行中任务";
+        document.getElementById("shadeOngoingBar").style.width = "0%";
+      }
+      render();
+    }
+
+    function render() {
+      const unreadAttention = items.filter(i => i.unread && (i.type === "permission" || i.type === "error")).length;
+      const badge = document.getElementById("attentionCount");
+      badge.textContent = unreadAttention;
+      badge.style.display = unreadAttention > 0 ? "inline-block" : "none";
+
+      const filtered = items.filter(item => {
+        if (currentFilter === "all") return true;
+        if (currentFilter === "attention") return item.type === "permission" || item.type === "error";
+        return item.type === currentFilter;
+      });
+
+      const feed = document.getElementById("feed");
+      if (filtered.length === 0) {
+        feed.innerHTML = `<div class="empty-state">当前筛选下暂无通知</div>`;
+        return;
+      }
+
+      feed.innerHTML = filtered.map(item => {
+        const m = META[item.type];
+        const ctxHtml = item.ctxPct != null ? `
+          <div class="ctx-row">
+            <div class="ctx-meta">
+              <span>上下文用量</span>
+              <span>${item.ctxPct}% · ${item.ctxText}</span>
+            </div>
+            <div class="ctx-bar"><div class="ctx-fill" style="width:${item.ctxPct}%"></div></div>
+          </div>` : "";
+        const ackHtml = item.unread ? `
+          <div class="card-actions">
+            <button class="ack-btn" onclick="ackItem(${item.id})">知道了</button>
+          </div>` : "";
+        return `
+          <div class="notif-card type-${item.type} ${item.unread ? "unread" : ""}">
+            <div class="card-top">
+              <span class="state-tag">${m.icon} ${m.label}</span>
+              <span class="card-time">${item.time}</span>
+            </div>
+            <div class="card-message">${item.message}</div>
+            ${item.sub ? `<div class="card-sub">${item.sub}</div>` : ""}
+            ${ctxHtml}
+            ${ackHtml}
+          </div>`;
+      }).join("");
+    }
+
+    document.getElementById("filters").addEventListener("click", (e) => {
+      const btn = e.target.closest(".chip");
+      if (!btn) return;
+      document.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+      btn.classList.add("active");
+      currentFilter = btn.dataset.filter;
+      render();
+    });
+
+    document.getElementById("clearBtn").addEventListener("click", () => {
+      items = [];
+      render();
+    });
+
+    const backdrop = document.getElementById("sheetBackdrop");
+    document.getElementById("settingsBtn").addEventListener("click", () => backdrop.classList.add("open"));
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) backdrop.classList.remove("open");
+    });
+
+    render();
+  </script>
+</body>
+</html>
